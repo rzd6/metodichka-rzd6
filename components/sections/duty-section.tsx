@@ -527,7 +527,7 @@ export function DutySection() {
           </h3>
         </CardHeader>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {signalInstallationPhotos.map((photo) => (
               <div
                 key={photo.url}
@@ -540,7 +540,7 @@ export function DutySection() {
                       : `linear-gradient(to bottom, ${photo.color}10, white)`,
                 }}
               >
-                <img src={photo.url} alt={photo.name} className="block aspect-[4/3] w-full object-contain" />
+                <img src={photo.url} alt={photo.name} className="block aspect-[3/4] w-full object-cover" />
               </div>
             ))}
           </div>

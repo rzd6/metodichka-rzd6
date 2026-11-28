@@ -63,7 +63,7 @@ export function OrdersSection() {
   >("disciplinary")
   const [fullName, setFullName] = useState("")
   const [selectedAccountId, setSelectedAccountId] = useState("")
-  const { theme } = useTheme()
+  const { theme, userProfile } = useTheme()
   const { data: accounts = [], error: accountsError } = useSWR(ACCOUNT_LIST_KEY, fetchOrderAccounts, {
     revalidateOnFocus: false,
   })
@@ -94,7 +94,7 @@ export function OrdersSection() {
 
   const fillTemplate = (template: string) => {
     const safeName = safeMarkupText(fullName) || "Имя Фамилия"
-    const position = safeMarkupText(selectedAccount?.position_title || selectedAccount?.position || "Должность")
+    const position = safeMarkupText(userProfile.position || "Должность")
     const profileUrl = selectedAccount ? getVkProfileUrl(selectedAccount.vk_id) : null
     const accountMarkup = selectedAccount && profileUrl
       ? `[${profileUrl}|${safeMarkupText(selectedAccount.username)}]`
@@ -227,7 +227,7 @@ export function OrdersSection() {
           />
         </Field>
         <p className={`sm:col-span-2 text-xs ${theme.mode === "dark" ? "text-white/55" : "text-gray-500"}`}>
-          Имя сохраняется только в этом браузере и подставляется во все категории приказов. Должность и ссылку на ВК берём из выбранного аккаунта.
+          Имя сохраняется только в этом браузере и подставляется во все категории приказов. Должность берётся из вашего профиля, а ссылку на ВК — из выбранного аккаунта сотрудника.
         </p>
       </section>
 
