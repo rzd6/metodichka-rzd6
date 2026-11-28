@@ -5,6 +5,7 @@ import useSWR from "swr"
 import { Check, Copy, FileCheck } from "lucide-react"
 import { useTheme } from "@/contexts/theme-context"
 import { contentData } from "@/data/content"
+import { POSITION_RANK } from "@/data/roles"
 import { getThemeColor } from "@/lib/theme-utils"
 import { clipboardCopy } from "@/lib/clipboard"
 import { Input } from "@/components/ui/input"
@@ -91,7 +92,13 @@ export function OrdersSection() {
   }, [])
 
   const linkedAccounts = useMemo(
-    () => accounts.filter((account) => getVkProfileUrl(account.vk_id)),
+    () => [...accounts]
+      .filter((account) => getVkProfileUrl(account.vk_id))
+      .sort((a, b) => {
+        const rankA = POSITION_RANK[a.position_title ?? a.position ?? ""] ?? 999
+        const rankB = POSITION_RANK[b.position_title ?? b.position ?? ""] ?? 999
+        return rankA - rankB
+      }),
     [accounts],
   )
   const selectedAccount = linkedAccounts.find((account) => account.id === selectedAccountId)
