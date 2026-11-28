@@ -77,7 +77,7 @@ export const POSITION_REPORT_TAGS: Record<string, string> = {
 
 // Position hierarchy rank (lower number = higher rank), imported lazily to avoid circular deps
 // Keys match positionHierarchy in positions.ts
-const POSITION_RANK: Record<string, number> = {
+export const POSITION_RANK: Record<string, number> = {
   "Тех. Администратор": 1,
   "ГСЗФ": 2,
   "ПГСЗФ": 3,
