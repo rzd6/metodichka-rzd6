@@ -1083,10 +1083,18 @@ export function ReportCompilerSection({ userRole, userNickname, secondaryRole }:
           </div>
 
           {!isTechSelected && (
-            <Alert className={`border-l-4 rounded-xl ${isDark ? "bg-blue-500/10 border-blue-500 backdrop-blur-sm" : "bg-blue-50 border-blue-400"}`}>
-              <AlertCircle className="h-5 w-5 text-blue-400" />
-              <AlertDescription className={`text-base ${isDark ? "text-blue-200" : "text-blue-700"}`}>
-                <strong>Важно:</strong> Локомотив "Паровоз ЛВ" используется только для туристических рейсов, мероприятий или тестов.
+            <Alert
+              className="rounded-xl border-l-4 backdrop-blur-sm"
+              style={{
+                borderColor: `${getTieColor()}70`,
+                borderLeftColor: getTieColor(),
+                backgroundColor: `${getTieColor()}12`,
+                color: getTieColor(),
+              }}
+            >
+              <AlertCircle className="h-5 w-5" style={{ color: getTieColor() }} />
+              <AlertDescription className="text-base">
+                <strong>Важно:</strong> Локомотив &quot;Паровоз ЛВ&quot; используется только для туристических рейсов, мероприятий или тестов.
               </AlertDescription>
             </Alert>
           )}

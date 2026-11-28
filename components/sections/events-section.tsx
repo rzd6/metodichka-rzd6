@@ -3,7 +3,8 @@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { contentData } from "@/data/content"
 import { Copy, Check, Calendar } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { getBuiltinOverrides } from "@/data/custom-sections"
 import { useTheme } from "@/contexts/theme-context"
 import { getThemeColor } from "@/lib/theme-utils"
 import { clipboardCopy } from "@/lib/clipboard"
@@ -11,7 +12,28 @@ import { clipboardCopy } from "@/lib/clipboard"
 export function EventsSection() {
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null)
   const [selectedCategory, setSelectedCategory] = useState<"cleaning" | "technical" | "stations">("cleaning")
+  const [contentOverride, setContentOverride] = useState<any>(null)
   const { theme } = useTheme()
+
+  useEffect(() => {
+    const load = () => getBuiltinOverrides().then((overrides) => {
+      setContentOverride(overrides["events"]?.content_override ?? null)
+    })
+    load()
+    window.addEventListener("builtinOverridesUpdated", load)
+    return () => window.removeEventListener("builtinOverridesUpdated", load)
+  }, [])
+
+  const isLegacyContentOverride = Array.isArray(contentOverride?.main)
+    && !contentOverride?.additional
+    && !contentOverride?.briefing
+  const getCategoryContent = (category: "cleaning" | "technical" | "stations") => {
+    if (isLegacyContentOverride) {
+      return contentOverride.main.filter((event: any) => event.category === category)
+    }
+    const overrideKey = category === "cleaning" ? "main" : category === "technical" ? "additional" : "briefing"
+    return contentOverride?.[overrideKey] ?? contentData.events?.[category]
+  }
 
   const getTieColor = () => getThemeColor(theme.colorTheme)
 
@@ -178,9 +200,9 @@ export function EventsSection() {
       </div>
 
       <div className="space-y-4">
-        {selectedCategory === "cleaning" && renderCategory(contentData.events?.cleaning)}
-        {selectedCategory === "technical" && renderCategory(contentData.events?.technical)}
-        {selectedCategory === "stations" && renderCategory(contentData.events?.stations)}
+        {selectedCategory === "cleaning" && renderCategory(getCategoryContent("cleaning"))}
+        {selectedCategory === "technical" && renderCategory(getCategoryContent("technical"))}
+        {selectedCategory === "stations" && renderCategory(getCategoryContent("stations"))}
       </div>
     </div>
   )

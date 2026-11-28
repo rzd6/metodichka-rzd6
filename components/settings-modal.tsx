@@ -17,7 +17,6 @@ import {
   Terminal,
   Palette,
   UserCog,
-  Tag,
 } from "lucide-react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AccessPermissionsPanel } from "@/components/settings/access-permissions-panel"
@@ -25,7 +24,6 @@ import { type UserGender } from "@/data/roles"
 import { ColorPicker } from "@/components/ui/color-picker"
 import { getThemeColor } from "@/lib/theme-utils"
 import { useState, useRef, useEffect } from "react"
-import { getEffectiveReportTag } from "@/data/users"
 import { ImageCropModal } from "@/components/image-crop-modal"
 
 interface SettingsModalProps {
@@ -226,15 +224,6 @@ export function SettingsModal({ open, onOpenChange, initialTab, onRestartOnboard
       setProfileSaving(false)
     }
   }
-
-  const previewTag = (() => {
-    try {
-      const u = JSON.parse(localStorage.getItem("currentUser") || "null")
-      return getEffectiveReportTag(u ?? { role: "ЦдУД" })
-    } catch {
-      return "[ТЭГ]"
-    }
-  })()
 
   return (
     <>
@@ -468,21 +457,6 @@ export function SettingsModal({ open, onOpenChange, initialTab, onRestartOnboard
           </TabsContent>
 
           <TabsContent value="account" className="flex-1 overflow-y-auto space-y-6 pr-2 mt-0 data-[state=inactive]:hidden">
-
-          <div className="space-y-3">
-            <Label className={`text-base flex items-center gap-2 ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
-              <Tag className="w-4 h-4" style={{ color: getTieColor() }} />
-              Служебный тег в докладах
-            </Label>
-            <div
-              className={`w-full h-10 rounded-lg border px-3 flex items-center text-sm font-medium ${theme.mode === "dark" ? "bg-white/5 border-white/10 text-white" : "bg-white border-gray-300 text-black"}`}
-            >
-              {previewTag}
-            </div>
-            <p className={`text-xs ${theme.mode === "dark" ? "text-white/50" : "text-gray-500"}`}>
-              Тег выставляется автоматически в зависимости от вашей должности и не может быть изменён вручную.
-            </p>
-          </div>
 
           <div className="space-y-3">
             <Label className={`text-base ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>Пол (склонения в докладах)</Label>

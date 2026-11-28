@@ -6,7 +6,8 @@ const pendingVkPhotos = new Map<string, Promise<string | null>>()
 export async function GET(req: NextRequest) {
   try {
     const p = new URL(req.url).searchParams; const username = p.get("username"); const password = p.get("password"); const vkId = p.get("vk_id")
-    let query = getSupabaseServer().from("users").select("*")
+    const orderAccountsOnly = p.get("order_accounts") === "1"
+    let query = getSupabaseServer().from("users").select(orderAccountsOnly ? "id, username, vk_id, position, position_title" : "*")
     if (username && password) query = query.eq("username", username).eq("password", password).limit(1)
     else if (username) query = query.eq("username", username).limit(1)
     else if (vkId) query = query.eq("vk_id", vkId).order("created_at", { ascending: true })
@@ -14,6 +15,7 @@ export async function GET(req: NextRequest) {
     const { data, error } = await query; if (error) throw error
     const rows = data ?? []
     if (username || password) return NextResponse.json({ data: rows[0] ?? null })
+    if (orderAccountsOnly) return NextResponse.json({ data: rows })
     if (p.get("hydrate_vk") === "1") {
       const refreshAll = p.get("refresh_vk") === "1"
       const usersToHydrate = rows.filter((row: any) => row.vk_id && (refreshAll || !row.vk_avatar)).slice(0, 100)

@@ -27,6 +27,7 @@ import { CustomSectionView } from "./custom-section-view"
 import { getCustomSections, type CustomSection } from "@/data/custom-sections"
 import type { UserRole } from "@/data/users"
 import { BugReportButton } from "@/components/bug-report-button"
+import { canAccessReportGeneration, canAccessRpBioCheck } from "@/data/users"
 
 const SECTION_LABELS: Record<string, string> = {
   contents: "Содержание",
@@ -154,9 +155,7 @@ export function ContentSection({ activeSection, onSectionChange, userRole, userN
       case "admin":
         return <AdminSection />
       case "report-generation":
-        return userRole === "Тех. Администратор" || secondaryRole === "Тех. Администратор" ? (
-          <ReportGenerationSection />
-        ) : null
+        return canAccessReportGeneration(userRole || "ЦдУД", secondaryRole) ? <ReportGenerationSection /> : null
       case "rzd-website":
         return (
           <RZDWebsiteSection
@@ -176,7 +175,7 @@ export function ContentSection({ activeSection, onSectionChange, userRole, userN
       case "mini-tasks":
         return <MiniTasksSection userReportTag={userReportTag} />
       case "rp-bio-check":
-        return userRole === "Руководство" || userRole === "Тех. Администратор" || secondaryRole === "Тех. Администратор" ? <RpBioCheckSection /> : null
+        return canAccessRpBioCheck(userRole || "ЦдУД", secondaryRole) ? <RpBioCheckSection /> : null
       case "bug-report":
         return <BugReportSection />
       default:

@@ -138,8 +138,8 @@ export function RadioReportsSection({ userRole, secondaryRole }: RadioReportsSec
       { tag: "[ДГПд]", name: "Нач. ЦдУД" },
     ],
     rank8: [
-      { tag: "[ТЧЗд]", name: "Зам. нач. депо по эксплуатации" },
-      { tag: "[ТЧЗк]", name: "Зам. нач. депо по кадровой работе" },
+      { tag: "[ТЧЗЭ]", name: "Зам. нач. депо по эксплуатации" },
+      { tag: "[ТЧЗК]", name: "Зам. нач. депо по кадровой работе" },
       { tag: "[ТЧЗ-1]", name: "Первый зам. нач. депо" },
     ],
     rank9: [

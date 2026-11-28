@@ -172,6 +172,7 @@ export function TrainScheduleSection({ userRole, userNickname, secondaryRole }: 
   }, [trains, shifts])
 
   const [activeDirection, setActiveDirection] = useState<DirectionTab>("mirny-privolzhsk")
+  const [searchTerm, setSearchTerm] = useState("")
   const [shiftDate, setShiftDate] = useState(getMoscowDateISO())
   const [deleteShiftTarget, setDeleteShiftTarget] = useState<TrainShift | null>(null)
 
@@ -232,6 +233,11 @@ export function TrainScheduleSection({ userRole, userNickname, secondaryRole }: 
 
   const getTieColor = () => getThemeColor(theme.colorTheme)
   const isDark = theme.mode === "dark"
+  const searchQuery = searchTerm.trim().toLowerCase()
+  const matchesTrainSearch = (train: TrainRecord) =>
+    !searchQuery ||
+    String(train.train_number).includes(searchQuery) ||
+    (train.depart_start ?? "").toLowerCase().includes(searchQuery)
 
   const loadTrains = useCallback(async () => {
     setTrainsLoading(true)
@@ -687,6 +693,18 @@ export function TrainScheduleSection({ userRole, userNickname, secondaryRole }: 
             ))}
           </div>
 
+          <div className="border-b px-5 py-3" style={{ borderColor: borderClr, background: "#252b3b" }}>
+            <label htmlFor="train-schedule-search" className="sr-only">Поиск рейса по номеру или времени отправления</label>
+            <Input
+              id="train-schedule-search"
+              type="search"
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              placeholder="Номер рейса или время отправления, например 901 или 18:30"
+              className="h-9 border-white/15 bg-[#1a1f2e] text-sm text-white placeholder:text-white/40"
+            />
+          </div>
+
           {trainsLoading || shiftsLoading ? (
             <div className="flex items-center gap-3 px-5 py-6">
               <div className="w-4 h-4 border-2 border-white/20 border-t-white/60 rounded-full animate-spin flex-shrink-0" />
@@ -702,7 +720,7 @@ export function TrainScheduleSection({ userRole, userNickname, secondaryRole }: 
             <div>
               {DIRECTIONS.filter(({ value: dir }) => dir === activeDirection).map(({ value: dir, label: dirLabel, short }) => {
                 const group = [...trains]
-                  .filter((t) => t.direction === dir)
+                  .filter((train) => train.direction === dir && matchesTrainSearch(train))
                   .sort((a, b) => timeToMinutes(a.depart_start) - timeToMinutes(b.depart_start))
 
                 if (group.length === 0) return null
@@ -826,6 +844,9 @@ export function TrainScheduleSection({ userRole, userNickname, secondaryRole }: 
                   </div>
                 )
               })}
+              {searchQuery && !trains.some((train) => train.direction === activeDirection && matchesTrainSearch(train)) && (
+                <p className="px-5 py-6 text-sm text-white/60">По этому номеру или времени отправления рейсов не найдено.</p>
+              )}
             </div>
           )}
         </div>

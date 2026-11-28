@@ -88,7 +88,7 @@ export function DutySection() {
 
   const signalInstallationPhotos = [
     {
-      name: "Жёлтый флаг на лестнице",
+      name: "Жёлтый сигнальный флаг в руке",
       url: "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/flag-szgiI3z426hiKjT2g0qLOVo33z9duN.png",
       description: "Правильная установка жёлтого сигнального флага на лестнице возле будки дежурного",
       color: "#eab308",
@@ -527,13 +527,11 @@ export function DutySection() {
           </h3>
         </CardHeader>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {signalInstallationPhotos.map((photo, index) => (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+            {signalInstallationPhotos.map((photo) => (
               <div
-                key={index}
-                className={`rounded-xl overflow-hidden border-2 ${
-                  theme.mode === "dark" ? "border-white/10" : "border-gray-200"
-                }`}
+                key={photo.url}
+                className="overflow-hidden rounded-xl border-2"
                 style={{
                   borderColor: photo.color,
                   background:
@@ -542,20 +540,7 @@ export function DutySection() {
                       : `linear-gradient(to bottom, ${photo.color}10, white)`,
                 }}
               >
-                <img src={photo.url || "/placeholder.svg"} alt={photo.name} className="w-full h-auto" />
-                <div
-                  className={`p-3`}
-                  style={{
-                    backgroundColor: theme.mode === "dark" ? `${photo.color}20` : `${photo.color}15`,
-                  }}
-                >
-                  <h5 className={`text-sm font-bold mb-1 ${theme.mode === "dark" ? "text-white/90" : "text-gray-900"}`}>
-                    {photo.name}
-                  </h5>
-                  <p className={`text-xs ${theme.mode === "dark" ? "text-white/60" : "text-gray-600"}`}>
-                    {photo.description}
-                  </p>
-                </div>
+                <img src={photo.url} alt={photo.name} className="block aspect-[4/3] w-full object-contain" />
               </div>
             ))}
           </div>

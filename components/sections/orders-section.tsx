@@ -1,23 +1,109 @@
 "use client"
-import { contentData } from "@/data/content"
-import { Copy, Check, FileCheck } from "lucide-react"
-import { useState } from "react"
+
+import { useEffect, useMemo, useState } from "react"
+import useSWR from "swr"
+import { Check, Copy, FileCheck } from "lucide-react"
 import { useTheme } from "@/contexts/theme-context"
+import { contentData } from "@/data/content"
+import { getThemeColor } from "@/lib/theme-utils"
 import { clipboardCopy } from "@/lib/clipboard"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { getThemeColor } from "@/lib/theme-utils"
+import { Field, FieldLabel } from "@/components/ui/field"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+
+interface OrderAccount {
+  id: string
+  username: string
+  vk_id: string | null
+  position: string | null
+  position_title: string | null
+}
+
+const ACCOUNT_LIST_KEY = "/api/users?order_accounts=1"
+const ORDER_NAME_KEY = "orders-full-name"
+
+async function fetchOrderAccounts(url: string): Promise<OrderAccount[]> {
+  const response = await fetch(url, { cache: "no-store" })
+  const result = await response.json()
+  if (!response.ok || result.error) throw new Error(result.error || "Не удалось загрузить аккаунты")
+  return Array.isArray(result.data) ? result.data : []
+}
+
+function getVkProfileUrl(value: string | null): string | null {
+  if (!value) return null
+  const profile = value.trim()
+    .replace(/^https?:\/\/(?:www\.)?vk\.com\//i, "")
+    .replace(/^@/, "")
+    .split(/[?#]/, 1)[0]
+    .replace(/^\/+/, "")
+  if (/^\d+$/.test(profile)) return `https://vk.com/id${profile}`
+  if (/^id\d+$/i.test(profile) || /^(?:club|public|event)\d+$/i.test(profile)) {
+    return `https://vk.com/${profile}`
+  }
+  if (/^[a-z][a-z0-9_.]{2,}$/i.test(profile)) return `https://vk.com/${encodeURIComponent(profile)}`
+  return null
+}
+
+function safeMarkupText(value: string) {
+  return value.replace(/[\[\]|]/g, " ").trim()
+}
 
 export function OrdersSection() {
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null)
   const [selectedCategory, setSelectedCategory] = useState<
     "disciplinary" | "dismissal" | "hiring" | "vacation" | "promotion" | "events" | "bonuses"
   >("disciplinary")
-  const [mode, setMode] = useState<"manual" | "fields">("manual")
-  const [formData, setFormData] = useState<{ [key: string]: string }>({})
+  const [fullName, setFullName] = useState("")
+  const [selectedAccountId, setSelectedAccountId] = useState("")
   const { theme } = useTheme()
+  const { data: accounts = [], error: accountsError } = useSWR(ACCOUNT_LIST_KEY, fetchOrderAccounts, {
+    revalidateOnFocus: false,
+  })
 
+  useEffect(() => {
+    try {
+      setFullName(localStorage.getItem(ORDER_NAME_KEY) ?? "")
+    } catch {
+      setFullName("")
+    }
+  }, [])
+
+  const linkedAccounts = useMemo(
+    () => accounts.filter((account) => getVkProfileUrl(account.vk_id)),
+    [accounts],
+  )
+  const selectedAccount = linkedAccounts.find((account) => account.id === selectedAccountId)
   const getTieColor = () => getThemeColor(theme.colorTheme)
+
+  const updateFullName = (value: string) => {
+    setFullName(value)
+    try {
+      localStorage.setItem(ORDER_NAME_KEY, value)
+    } catch {
+      // Keep the field usable if local storage is unavailable.
+    }
+  }
+
+  const fillTemplate = (template: string) => {
+    const safeName = safeMarkupText(fullName) || "Имя Фамилия"
+    const position = safeMarkupText(selectedAccount?.position_title || selectedAccount?.position || "Должность")
+    const profileUrl = selectedAccount ? getVkProfileUrl(selectedAccount.vk_id) : null
+    const accountMarkup = selectedAccount && profileUrl
+      ? `[${profileUrl}|${safeMarkupText(selectedAccount.username)}]`
+      : "Nick_Name"
+
+    return template
+      .replace(/\[Должность\s*\|\s*Имя Фамилия\]/gi, `[${position} | ${safeName}]`)
+      .replaceAll("Nick_Name", accountMarkup)
+  }
 
   const copyToClipboard = (text: string, id: string) => {
     clipboardCopy(text)
@@ -25,102 +111,56 @@ export function OrdersSection() {
     setTimeout(() => setCopiedIndex(null), 2000)
   }
 
-  const extractPlaceholders = (template: string): string[] => {
-    const matches = template.match(/\[([^\]]+)\]/g)
-    return matches ? matches.map((m) => m.slice(1, -1)) : []
-  }
+  const renderCategory = (orders: string[], categoryKey: string) => (
+    <div className="flex flex-col gap-4">
+      {orders.map((order, index) => {
+        const itemId = `${categoryKey}-${index}`
+        const filledOrder = fillTemplate(order)
 
-  const fillTemplate = (template: string, data: { [key: string]: string }): string => {
-    let filled = template
-    Object.entries(data).forEach(([key, value]) => {
-      filled = filled.replace(new RegExp(`\\[${key}\\]`, "g"), value || `[${key}]`)
-    })
-    return filled
-  }
-
-  const renderCategory = (orders: string[], categoryKey: string) => {
-    return (
-      <div className="space-y-4">
-        {orders.map((order, index) => {
-          const itemId = `${categoryKey}-${index}`
-          const placeholders = extractPlaceholders(order)
-          const filledOrder = mode === "fields" ? fillTemplate(order, formData) : order
-
-          return (
-            <div
-              key={itemId}
-              className={`border-2 rounded-2xl overflow-hidden p-6 ${
-                theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"
-              }`}
-            >
-              <div className="flex items-center gap-3 mb-4">
-                <FileCheck className="w-5 h-5" style={{ color: getTieColor() }} />
-                <span className={`font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
-                  Приказ {index + 1}
-                </span>
-              </div>
-
-              {mode === "fields" && placeholders.length > 0 && (
-                <div className="mb-4 p-4 rounded-xl bg-muted/50 space-y-3">
-                  <p className="text-sm font-medium mb-2">Заполните поля:</p>
-                  {placeholders.map((placeholder) => (
-                    <div key={placeholder} className="space-y-1">
-                      <Label htmlFor={`${itemId}-${placeholder}`} className="text-xs">
-                        {placeholder}
-                      </Label>
-                      <Input
-                        id={`${itemId}-${placeholder}`}
-                        value={formData[placeholder] || ""}
-                        onChange={(e) => setFormData({ ...formData, [placeholder]: e.target.value })}
-                        placeholder={`Введите ${placeholder.toLowerCase()}`}
-                        className="h-9"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <button
-                onClick={() => copyToClipboard(filledOrder, itemId)}
-                className={`w-full p-4 rounded-xl border-2 text-left transition-all duration-200 group ${
-                  theme.mode === "dark"
-                    ? "bg-gradient-to-r from-[#0f1419]/80 to-[#0f1419]/60 border-white/10 hover:border-white/30"
-                    : "bg-gradient-to-r from-white/80 to-gray-50/60 border-gray-200 hover:border-gray-300"
-                }`}
-                style={{
-                  borderLeftWidth: "4px",
-                  borderLeftColor: getTieColor(),
-                }}
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <p
-                    className={`text-sm flex-1 whitespace-pre-wrap ${theme.mode === "dark" ? "text-white/90" : "text-gray-900"}`}
-                  >
-                    {filledOrder}
-                  </p>
-                  <div
-                    className="flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-200"
-                    style={{
-                      backgroundColor: getTieColor() + "20",
-                    }}
-                  >
-                    {copiedIndex === itemId ? (
-                      <Check className="w-4 h-4" style={{ color: getTieColor() }} />
-                    ) : (
-                      <Copy
-                        className="w-4 h-4 opacity-60 group-hover:opacity-100 transition-opacity"
-                        style={{ color: getTieColor() }}
-                      />
-                    )}
-                  </div>
-                </div>
-              </button>
+        return (
+          <div
+            key={itemId}
+            className={`overflow-hidden rounded-2xl border-2 p-5 sm:p-6 ${
+              theme.mode === "dark" ? "border-white/10 bg-[#0f1419]/50" : "border-gray-200 bg-white"
+            }`}
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <FileCheck className="size-5" style={{ color: getTieColor() }} aria-hidden="true" />
+              <span className={`font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
+                Приказ {index + 1}
+              </span>
             </div>
-          )
-        })}
-      </div>
-    )
-  }
+            <button
+              type="button"
+              onClick={() => copyToClipboard(filledOrder, itemId)}
+              aria-label={`${copiedIndex === itemId ? "Скопировано" : "Скопировать"} текст приказа ${index + 1}`}
+              className={`group w-full rounded-xl border-2 p-4 text-left transition-colors ${
+                theme.mode === "dark"
+                  ? "border-white/10 bg-black/20 text-white/90 hover:border-white/30"
+                  : "border-gray-200 bg-gray-50 text-gray-900 hover:border-gray-300"
+              }`}
+              style={{ borderLeftWidth: 4, borderLeftColor: getTieColor() }}
+            >
+              <span className="flex items-start justify-between gap-4">
+                <span className="flex-1 whitespace-pre-wrap text-sm leading-relaxed">{filledOrder}</span>
+                <span
+                  aria-hidden="true"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg"
+                  style={{ backgroundColor: `${getTieColor()}20` }}
+                >
+                  {copiedIndex === itemId ? (
+                    <Check className="size-4" style={{ color: getTieColor() }} />
+                  ) : (
+                    <Copy className="size-4 opacity-70 group-hover:opacity-100" style={{ color: getTieColor() }} />
+                  )}
+                </span>
+              </span>
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
 
   const categories = [
     { id: "disciplinary", label: "Дисциплина" },
@@ -133,48 +173,89 @@ export function OrdersSection() {
   ] as const
 
   return (
-    <div className="space-y-6 opacity-95">
-      <div className="flex items-center gap-3 pb-4 border-b" style={{ borderColor: getTieColor() + "40" }}>
-        <div
-          className="p-3 rounded-xl"
-          style={{
-            background: `linear-gradient(135deg, ${getTieColor()}20, ${getTieColor()}10)`,
-          }}
-        >
-          <FileCheck className="w-6 h-6" style={{ color: getTieColor() }} />
+    <section aria-labelledby="orders-heading" className="flex flex-col gap-6 opacity-95">
+      <header className="flex items-center gap-3 border-b pb-4" style={{ borderColor: `${getTieColor()}40` }}>
+        <div className="rounded-xl p-3" style={{ background: `linear-gradient(135deg, ${getTieColor()}20, ${getTieColor()}10)` }}>
+          <FileCheck className="size-6" style={{ color: getTieColor() }} aria-hidden="true" />
         </div>
         <div className="flex-1">
-          <h2 className="text-3xl font-bold" style={{ color: getTieColor() }}>
+          <h2 id="orders-heading" className="text-2xl font-bold sm:text-3xl" style={{ color: getTieColor() }}>
             Приказы
           </h2>
           <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
             Шаблоны приказов для различных ситуаций
           </p>
         </div>
-            </div>
+      </header>
 
-      <div className="flex gap-3 flex-wrap">
+      <section
+        aria-label="Данные сотрудника для приказа"
+        className={`grid gap-4 rounded-2xl border-2 p-4 sm:grid-cols-2 sm:p-5 ${
+          theme.mode === "dark" ? "border-white/10 bg-[#0f1419]/50" : "border-gray-200 bg-white"
+        }`}
+      >
+        <Field>
+          <FieldLabel htmlFor="order-account">Аккаунт сотрудника</FieldLabel>
+          <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+            <SelectTrigger id="order-account" className="w-full">
+              <SelectValue placeholder="Выберите аккаунт с привязанным ВК" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Аккаунты методички</SelectLabel>
+                {linkedAccounts.map((account) => (
+                  <SelectItem key={account.id} value={account.id}>
+                    {account.username} · {account.position_title || account.position || "Должность не указана"}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {accountsError && <p className="text-xs text-destructive">Не удалось загрузить список аккаунтов.</p>}
+          {!accountsError && accounts.length > 0 && linkedAccounts.length === 0 && (
+            <p className="text-xs text-muted-foreground">У сотрудников пока нет привязанных ссылок на ВК.</p>
+          )}
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="order-full-name">Имя и фамилия для подписи</FieldLabel>
+          <Input
+            id="order-full-name"
+            value={fullName}
+            onChange={(event) => updateFullName(event.target.value)}
+            placeholder="Имя Фамилия"
+            autoComplete="name"
+          />
+        </Field>
+        <p className={`sm:col-span-2 text-xs ${theme.mode === "dark" ? "text-white/55" : "text-gray-500"}`}>
+          Имя сохраняется только в этом браузере и подставляется во все категории приказов. Должность и ссылку на ВК берём из выбранного аккаунта.
+        </p>
+      </section>
+
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Категории приказов">
         {categories.map((category) => (
           <button
             key={category.id}
+            type="button"
+            role="tab"
+            aria-selected={selectedCategory === category.id}
             onClick={() => setSelectedCategory(category.id)}
-            className={`px-6 py-3 rounded-xl font-medium transition-all duration-200 border-2 ${
+            className={`rounded-xl border-2 px-4 py-2.5 text-sm font-medium transition-colors ${
               selectedCategory === category.id
                 ? "text-white shadow-lg"
                 : theme.mode === "dark"
-                  ? "bg-[#0f1419]/50 border-white/10 text-white/70 hover:border-white/30"
-                  : "bg-white border-gray-200 text-gray-600 hover:border-gray-300"
+                  ? "border-white/10 bg-[#0f1419]/50 text-white/70 hover:border-white/30"
+                  : "border-gray-200 bg-white text-gray-600 hover:border-gray-300"
             }`}
-            style={
-              selectedCategory === category.id ? { backgroundColor: getTieColor(), borderColor: getTieColor() } : {}
-            }
+            style={selectedCategory === category.id ? { backgroundColor: getTieColor(), borderColor: getTieColor() } : undefined}
           >
             {category.label}
           </button>
         ))}
       </div>
 
-      <div className="space-y-4">{renderCategory(contentData.orders[selectedCategory], selectedCategory)}</div>
-    </div>
+      <div role="tabpanel" className="flex flex-col gap-4">
+        {renderCategory(contentData.orders[selectedCategory], selectedCategory)}
+      </div>
+    </section>
   )
 }

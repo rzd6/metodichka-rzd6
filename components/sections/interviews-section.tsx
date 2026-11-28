@@ -1,6 +1,5 @@
 "use client"
 
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { contentData } from "@/data/content"
 import { Copy, Check, Briefcase } from "lucide-react"
 import { useState, useEffect } from "react"
@@ -35,6 +34,22 @@ export function InterviewsSection() {
   }, [])
 
   const getTieColor = () => getThemeColor(theme.colorTheme)
+  const notesByInterviewId: Record<string, string> = {
+    interview2: "У игрока должен быть минимум 2 уровень, для помощника машиниста — 4.",
+    interview3: "У игрока не должно быть активного ОЧС, а также он не должен находиться в отпуске.",
+    interview4: "У игрока должны быть лицензии B и C.",
+    interview5: "Диплом нужен только для RP-отыгровки; его наличие и содержание не проверяются.",
+  }
+
+  const renderNote = (text: string) => (
+    <p
+      role="note"
+      className={`mt-2 rounded-lg border-l-4 px-3 py-2 text-sm ${theme.mode === "dark" ? "bg-white/5 text-white/75" : "bg-gray-50 text-gray-700"}`}
+      style={{ borderLeftColor: getTieColor() }}
+    >
+      {text}
+    </p>
+  )
 
   const formatLine = (text: string) => formatReportText(text, getUserReportPrefs())
 
@@ -131,25 +146,26 @@ export function InterviewsSection() {
         </div>
             </div>
 
-      <Accordion type="single" collapsible className="space-y-4">
-        {(contentOverride?.main ?? contentData.interviews).map((interview: any) => (
-          <AccordionItem
+      <section
+        aria-label="Этапы собеседования"
+        className={`overflow-hidden rounded-2xl border-2 ${theme.mode === "dark" ? "border-white/10 bg-[#0f1419]/50" : "border-gray-200 bg-white"}`}
+      >
+        {(contentOverride?.main ?? contentData.interviews).map((interview: any, index: number) => (
+          <article
             key={interview.id}
-            value={interview.id}
-            className={`border-2 rounded-2xl overflow-hidden ${theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"}`}
+            className={`px-4 py-5 sm:px-6 ${index > 0 ? "border-t" : ""}`}
+            style={index > 0 ? { borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" } : undefined}
           >
-            <AccordionTrigger className="px-6 py-4 hover:no-underline">
-              <div className="flex items-center gap-3">
-                <Briefcase className="w-5 h-5" style={{ color: getTieColor() }} />
-                <span className={`font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
-                  {interview.number}. {interview.title}
-                </span>
-              </div>
-            </AccordionTrigger>
-            <AccordionContent className="px-6 pb-6">{renderContent(interview.content, interview.id)}</AccordionContent>
-          </AccordionItem>
+            <h3 className={`mb-4 flex items-center gap-3 font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
+              <Briefcase className="size-5 shrink-0" style={{ color: getTieColor() }} aria-hidden="true" />
+              <span>{interview.number ?? index + 1}. {interview.title}</span>
+            </h3>
+            {interview.id === "interview5" && renderNote(notesByInterviewId[interview.id] ?? "")}
+            <div>{renderContent(interview.content, interview.id)}</div>
+            {interview.id !== "interview5" && notesByInterviewId[interview.id] && renderNote(notesByInterviewId[interview.id] ?? "")}
+          </article>
         ))}
-      </Accordion>
+      </section>
     </div>
   )
 }

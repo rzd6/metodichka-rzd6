@@ -330,8 +330,12 @@ function isRZD(secondaryRole?: string): boolean {
   return secondaryRole === "РЖД"
 }
 
+export function canAccessSection(sectionId: string, role: UserRole, secondaryRole?: string): boolean {
+  return canAccessConfiguredSection(sectionId, cachedPermissions, role, secondaryRole)
+}
+
 export function canAccessManagement(role: UserRole, secondaryRole?: string): boolean {
-  return canAccessConfiguredSection("admin", cachedPermissions, role, secondaryRole)
+  return canAccessSection("admin", role, secondaryRole)
 }
 
 export function canAccessInterviews(_role: UserRole, _secondaryRole?: string): boolean {
@@ -344,7 +348,15 @@ export function canAccessMaintenance(role: UserRole, secondaryRole?: string): bo
 }
 
 export function canAccessReportGeneration(role: UserRole, secondaryRole?: string): boolean {
-  return canAccessConfiguredSection("report-generation", cachedPermissions, role, secondaryRole)
+  return canAccessSection("report-generation", role, secondaryRole)
+}
+
+export function canAccessTrainSchedule(role: UserRole, secondaryRole?: string): boolean {
+  return role !== "ПТО" || isTechAdmin(role, secondaryRole)
+}
+
+export function canAccessRpBioCheck(role: UserRole, secondaryRole?: string): boolean {
+  return role === "Руководство" || isTechAdmin(role, secondaryRole)
 }
 
 export function canSeeLeadershipReport(role: UserRole, secondaryRole?: string): boolean {
@@ -368,7 +380,7 @@ export function canSeeSeniorStaffReport(role: UserRole, secondaryRole?: string):
 }
 
 export function canAccessReportCompiler(role: UserRole, secondaryRole?: string): boolean {
-  return canAccessConfiguredSection("report-compiler", cachedPermissions, role, secondaryRole)
+  return canAccessSection("report-compiler", role, secondaryRole)
 }
 
 export function canAccessEducationalContent(role: UserRole, secondaryRole?: string): boolean {
@@ -376,11 +388,11 @@ export function canAccessEducationalContent(role: UserRole, secondaryRole?: stri
 }
 
 export function canAccessOrders(role: UserRole, secondaryRole?: string): boolean {
-  return canAccessConfiguredSection("orders", cachedPermissions, role, secondaryRole)
+  return canAccessSection("orders", role, secondaryRole)
 }
 
 export function canAccessGovWave(role: UserRole, secondaryRole?: string): boolean {
-  return canAccessConfiguredSection("gov-wave", cachedPermissions, role, secondaryRole)
+  return canAccessSection("gov-wave", role, secondaryRole)
 }
 
 export function canAccessGoogleSheets(role: UserRole, secondaryRole?: string): boolean {

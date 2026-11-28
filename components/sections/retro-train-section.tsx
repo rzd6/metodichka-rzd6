@@ -3,7 +3,8 @@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Train, Users, Clock, MapPin, Gauge, Calendar, Radio, Copy, Check } from "lucide-react"
 import { contentData } from "@/data/content"
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { getBuiltinOverrides } from "@/data/custom-sections"
 import { useTheme } from "@/contexts/theme-context"
 import Image from "next/image"
 import { getThemeColor } from "@/lib/theme-utils"
@@ -11,6 +12,16 @@ import { getThemeColor } from "@/lib/theme-utils"
 export function RetroTrainSection() {
   const { theme } = useTheme()
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null)
+  const [contentOverride, setContentOverride] = useState<any>(null)
+
+  useEffect(() => {
+    const load = () => getBuiltinOverrides().then((overrides) => {
+      setContentOverride(overrides["retro-train"]?.content_override ?? null)
+    })
+    load()
+    window.addEventListener("builtinOverridesUpdated", load)
+    return () => window.removeEventListener("builtinOverridesUpdated", load)
+  }, [])
 
   const getTieColor = () => getThemeColor(theme.colorTheme)
 
@@ -107,7 +118,7 @@ export function RetroTrainSection() {
         </div>
       </div>
 
-      <Accordion type="single" collapsible className="space-y-4">
+      <Accordion type="multiple" defaultValue={["rules"]} className="space-y-4">
         {/* Общие правила */}
         <AccordionItem
           value="rules"
@@ -735,7 +746,7 @@ export function RetroTrainSection() {
             </div>
           </AccordionContent>
         </AccordionItem>
-        {contentData.retro.map((retro) => (
+        {(contentOverride?.main ?? contentData.retro).map((retro: any) => (
           <AccordionItem
             key={retro.id}
             value={retro.id}

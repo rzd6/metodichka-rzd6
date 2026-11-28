@@ -21,6 +21,7 @@ import {
   Calendar,
   GraduationCap,
   FileCheck,
+  FileSearch,
   Users,
   Globe,
   PenLine,
@@ -29,16 +30,21 @@ import {
 import { useTheme } from "@/contexts/theme-context"
 import type { UserRole } from "@/data/users"
 import {
-  canAccessEducationalContent,
+  canAccessSection,
   canAccessOrders,
   canAccessGovWave,
   canAccessReportCompiler,
+  canAccessReportGeneration,
+  canAccessAnnouncements,
   canAccessInterviews,
   canAccessGoogleSheets,
   canAccessManagement,
+  canAccessTrainSchedule,
+  canAccessRpBioCheck,
   canAccessBugReport,
 } from "@/data/users"
 import { getThemeColor } from "@/lib/theme-utils"
+import { SECTION_ICONS } from "@/data/section-icons"
 
 interface ContentsSectionProps {
   onSectionChange: (section: string) => void
@@ -57,7 +63,7 @@ export function ContentsSection({ onSectionChange, userRole, secondaryRole }: Co
       icon: FileBarChart,
       title: "Генерация отчётов",
       description: "Инструмент подготовки отчётов по рабочим операциям.",
-      canAccess: userRole === "Тех. Администратор" || secondaryRole === "Тех. Администратор",
+      canAccess: canAccessReportGeneration(userRole, secondaryRole),
     },
     {
       id: "information",
@@ -77,29 +83,29 @@ export function ContentsSection({ onSectionChange, userRole, secondaryRole }: Co
       id: "lectures",
       icon: BookOpenText,
       title: "Лекции",
-      description: "Обучающие материалы для сотрудников РЖД. Включает основные и дополнительные лекции.",
-      canAccess: canAccessEducationalContent(userRole, secondaryRole),
+      description: "Обучающие материалы для сотрудников РЖД. Включает основные, дополнительные лекции и инструктажи.",
+      canAccess: canAccessSection("lectures", userRole, secondaryRole),
     },
     {
       id: "training",
       icon: Dumbbell,
       title: "Тренировки",
       description: "Физические упражнения и программы для поддержания формы сотрудников.",
-      canAccess: canAccessEducationalContent(userRole, secondaryRole),
+      canAccess: canAccessSection("training", userRole, secondaryRole),
     },
     {
       id: "events",
       icon: Calendar,
       title: "Мероприятия",
       description: "Корпоративные мероприятия и события для сотрудников РЖД.",
-      canAccess: canAccessEducationalContent(userRole, secondaryRole),
+      canAccess: canAccessSection("events", userRole, secondaryRole),
     },
     {
       id: "exams",
       icon: GraduationCap,
       title: "Экзамены",
       description: "Теоретические и практические экзамены для проверки знаний.",
-      canAccess: canAccessEducationalContent(userRole, secondaryRole),
+      canAccess: canAccessSection("exams", userRole, secondaryRole),
     },
     {
       id: "interviews",
@@ -155,14 +161,21 @@ export function ContentsSection({ onSectionChange, userRole, secondaryRole }: Co
       icon: Globe,
       title: "Уведомления",
       description: "Служебные сообщения для старшего состава, заместителей и руководства",
-      canAccess: true,
+      canAccess: canAccessAnnouncements(userRole, secondaryRole),
     },
     {
       id: "train-schedule",
       icon: Train,
       title: "Расписание рейсов",
       description: "Актуальное расписание рейсов и сведения о движении составов.",
-      canAccess: userRole !== "ПТО" || secondaryRole === "Тех. Администратор",
+      canAccess: canAccessTrainSchedule(userRole, secondaryRole),
+    },
+    {
+      id: "rp-bio-check",
+      icon: FileSearch,
+      title: "Проверка РП-биографий",
+      description: "Проверка биографий по ссылке и сводка найденных недочётов.",
+      canAccess: canAccessRpBioCheck(userRole, secondaryRole),
     },
     {
       id: "bug-report",
@@ -334,7 +347,7 @@ export function ContentsSection({ onSectionChange, userRole, secondaryRole }: Co
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {sections.map((section) => {
-          const Icon = section.icon
+          const Icon = SECTION_ICONS[section.id] ?? Info
           return (
             <button
               key={section.id}

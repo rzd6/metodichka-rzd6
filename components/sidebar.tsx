@@ -30,11 +30,13 @@ import { getAllUsers, getEffectiveReportTag, getUserAvatar } from "@/data/users"
 import {
   canAccessManagement,
   canAccessReportCompiler,
-  canAccessEducationalContent,
+  canAccessSection,
   canAccessOrders,
   canAccessReportGeneration,
   canAccessGovWave,
   canAccessAnnouncements,
+  canAccessTrainSchedule,
+  canAccessRpBioCheck,
   canAccessBugReport,
 } from "@/data/users"
 import { getThemeColor } from "@/lib/theme-utils"
@@ -46,6 +48,7 @@ import {
   type BuiltinSectionOverride,
 } from "@/data/custom-sections"
 import { getIconComponent } from "@/components/section-editor/section-editor-header"
+import { SECTION_ICONS } from "@/data/section-icons"
 
 interface LocalUser {
   id: string
@@ -533,14 +536,13 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
 
   const sr = user.secondaryRole
 
-  if (canAccessEducationalContent(user.role, sr)) {
-    sections.push(
-      { id: "lectures", label: "Лекции" },
-      { id: "training", label: "Тренировки" },
-      { id: "events", label: "Мероприятия" },
-      { id: "exams", label: "Экзамены" },
-    )
-  }
+  const educationalSections = [
+    { id: "lectures", label: "Лекции" },
+    { id: "training", label: "Тренировки" },
+    { id: "events", label: "Мероприятия" },
+    { id: "exams", label: "Экзамены" },
+  ].filter((section) => canAccessSection(section.id, user.role, sr))
+  sections.push(...educationalSections)
 
   sections.push({ id: "interviews", label: "Собеседования" })
   sections.push({ id: "retro-train", label: "Ретропоезд" })
@@ -561,7 +563,7 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
     sections.push({ id: "report-compiler", label: "Составитель докладов" })
   }
 
-  if (user.role === "Тех. Администратор" || sr === "Тех. Администратор") {
+  if (canAccessReportGeneration(user.role, sr)) {
     sections.push({ id: "report-generation", label: "Генерация отчётов" })
   }
 
@@ -569,12 +571,12 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
     sections.push({ id: "rzd-website", label: "Официальные уведомления" })
   }
 
-  if (user.role !== "ПТО" || isTechAdmin) {
+  if (canAccessTrainSchedule(user.role, sr)) {
     sections.push({ id: "train-schedule", label: "Расписание рейсов" })
   }
 
-  if (user.role === "Руководство" || isTechAdmin) {
-    sections.push({ id: "rp-bio-check", label: "Проверка биографий" })
+  if (canAccessRpBioCheck(user.role, sr)) {
+    sections.push({ id: "rp-bio-check", label: "Проверка РП-биографий" })
   }
 
   if (canAccessManagement(user.role, sr)) {
@@ -725,6 +727,7 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
               const displayLabel = ov?.title ?? section.label
               const isActive = activeSection === section.id
               const CustomIconComp = ov?.icon ? getIconComponent(ov.icon) : null
+              const SectionIcon = SECTION_ICONS[section.id]
               return (
                 <Button
                   key={section.id}
@@ -741,10 +744,13 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
                   title={isCollapsed ? displayLabel : undefined}
                 >
                   <span className="flex items-center justify-center w-5 h-5 flex-shrink-0">
-                    {CustomIconComp
-                      ? <CustomIconComp className="w-5 h-5" style={{ color: getIconColor(isActive) }} />
-                      : sectionIcons[section.id]?.(isActive)
-                    }
+                    {CustomIconComp ? (
+                      <CustomIconComp className="w-5 h-5" style={{ color: getIconColor(isActive) }} />
+                    ) : SectionIcon ? (
+                      <SectionIcon className="w-5 h-5" style={{ color: getIconColor(isActive) }} aria-hidden="true" />
+                    ) : (
+                      sectionIcons[section.id]?.(isActive)
+                    )}
                   </span>
                   {!isCollapsed && <span className="ml-2 text-sm truncate">{displayLabel}</span>}
                 </Button>
