@@ -63,6 +63,7 @@ export function OrdersSection() {
   >("disciplinary")
   const [fullName, setFullName] = useState("")
   const [selectedAccountId, setSelectedAccountId] = useState("")
+  const [currentUserPosition, setCurrentUserPosition] = useState("")
   const { theme, userProfile } = useTheme()
   const { data: accounts = [], error: accountsError } = useSWR(ACCOUNT_LIST_KEY, fetchOrderAccounts, {
     revalidateOnFocus: false,
@@ -74,6 +75,19 @@ export function OrdersSection() {
     } catch {
       setFullName("")
     }
+
+    const loadCurrentUserPosition = () => {
+      try {
+        const currentUser = JSON.parse(localStorage.getItem("currentUser") || "null")
+        setCurrentUserPosition(typeof currentUser?.position === "string" ? currentUser.position : "")
+      } catch {
+        setCurrentUserPosition("")
+      }
+    }
+
+    loadCurrentUserPosition()
+    window.addEventListener("userDataUpdated", loadCurrentUserPosition)
+    return () => window.removeEventListener("userDataUpdated", loadCurrentUserPosition)
   }, [])
 
   const linkedAccounts = useMemo(
@@ -94,7 +108,7 @@ export function OrdersSection() {
 
   const fillTemplate = (template: string) => {
     const safeName = safeMarkupText(fullName) || "Имя Фамилия"
-    const position = safeMarkupText(userProfile.position || "Должность")
+    const position = safeMarkupText(currentUserPosition || userProfile.position || "Должность")
     const profileUrl = selectedAccount ? getVkProfileUrl(selectedAccount.vk_id) : null
     const accountMarkup = selectedAccount && profileUrl
       ? `[${profileUrl}|${safeMarkupText(selectedAccount.username)}]`

@@ -135,13 +135,32 @@ export function SettingsModal({ open, onOpenChange, initialTab, onRestartOnboard
     }
     const currentUser = JSON.parse(localStorage.getItem("currentUser") || "null")
     if (!currentUser?.id) { setPwError("Пользователь не найден"); return }
-    // Verify old password
-    if (currentUser.password && currentUser.password !== oldPassword) {
-      setPwError("Неверный текущий пароль")
+    if (currentUser.id === "dev-test-account") {
+      setPwError("Для тестового аккаунта смена пароля недоступна")
       return
     }
     setPwLoading(true)
     try {
+      const verifyResponse = await fetch("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "verify_password",
+          id: currentUser.id,
+          username: currentUser.nickname,
+          password: oldPassword,
+        }),
+      })
+      const verifyResult = await verifyResponse.json()
+      if (!verifyResponse.ok) {
+        setPwError("Не удалось проверить текущий пароль. Повторите попытку.")
+        return
+      }
+      if (verifyResult.valid !== true) {
+        setPwError("Неверный текущий пароль")
+        return
+      }
+
       const res = await fetch("/api/users", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -152,7 +171,14 @@ export function SettingsModal({ open, onOpenChange, initialTab, onRestartOnboard
         setPwError(json.error || "Ошибка при смене пароля")
         return
       }
-      // Update localStorage
+      if (
+        String(json.data?.id ?? "") !== String(currentUser.id) ||
+        json.data?.password !== newPassword ||
+        (json.data?.is_default_password !== false && json.data?.is_default_password !== "false")
+      ) {
+        setPwError("Пароль не подтверждён базой данных. Повторите попытку позже.")
+        return
+      }
       localStorage.setItem("currentUser", JSON.stringify({ ...currentUser, password: newPassword, isDefaultPassword: false }))
       window.dispatchEvent(new Event("userDataUpdated"))
       setPwSuccess(true)
