@@ -112,10 +112,8 @@ export function LecturesSection() {
     })
   }
 
-  const staticData = selectedCategory === "main" ? contentData.lectures.main : selectedCategory === "additional" ? contentData.lectures.additional : []
-  const overrideData = contentOverride && selectedCategory !== "briefing"
-    ? (selectedCategory === "main" ? contentOverride.main : contentOverride.additional)
-    : null
+  const staticData = contentData.lectures[selectedCategory] ?? []
+  const overrideData = contentOverride?.[selectedCategory]
   const lectures = overrideData ?? staticData
 
   return (

@@ -1503,8 +1503,8 @@ function TagsSection({ getTieColor, theme, userRole }: any) {
                 <p className={`font-bold mb-2 ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>8 ранг:</p>
                 <div className={`text-sm space-y-1 ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                   <p>[ТЧЗ] Заместитель начальника депо</p>
-                  <p>[ТЧЗд] Заместитель начальника депо по эксплуатации</p>
-                  <p>[ТЧЗк] Заместитель начальника депо по кадровой работе</p>
+                  <p>[ТЧЗЭ] Заместитель начальника депо по эксплуатации</p>
+                  <p>[ТЧЗК] Заместитель начальника депо по кадровой работе</p>
                   <p>[ТЧЗ-1] Первый заместитель начальника депо</p>
                 </div>
               </div>
@@ -1890,7 +1890,7 @@ function RetroTrainSection({ getTieColor, theme }: any) {
       >
         <CardContent className="pt-6 space-y-4">
           <h3 className={`text-xl font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
-            Общие правила проведения рейсов на ретропоезде
+            Общие прави��а проведения рейсов на ретропоезде
           </h3>
           <div
             className={`p-4 rounded-xl border ${theme.mode === "dark" ? "bg-white/5 border-white/10" : "bg-gray-50 border-gray-200"}`}

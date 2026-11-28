@@ -21,7 +21,7 @@ import { getIconComponent, ICON_OPTIONS } from "@/components/section-editor/sect
 import type { UserRole } from "@/data/roles"
 
 const BUILTIN_SECTIONS: { id: string; defaultTitle: string; hasContent?: boolean }[] = [
-  { id: "contents",          defaultTitle: "Содержание",      hasContent: true },
+  { id: "contents",          defaultTitle: "Содержание" },
   { id: "information",       defaultTitle: "Информация" },
   { id: "lectures",          defaultTitle: "Лекции",        hasContent: true },
   { id: "training",          defaultTitle: "Тренировки",    hasContent: true },
@@ -29,11 +29,11 @@ const BUILTIN_SECTIONS: { id: string; defaultTitle: string; hasContent?: boolean
   { id: "exams",             defaultTitle: "Экзамены",      hasContent: true },
   { id: "interviews",        defaultTitle: "Собеседования", hasContent: true },
   { id: "retro-train",       defaultTitle: "Ретропоезд",     hasContent: true },
-  { id: "mini-tasks",        defaultTitle: "Мини-задания",   hasContent: true },
+  { id: "mini-tasks",        defaultTitle: "Мини-задания" },
   { id: "duty",              defaultTitle: "Дежурство" },
-  { id: "orders",            defaultTitle: "Приказы",         hasContent: true },
+  { id: "orders",            defaultTitle: "Приказы" },
   { id: "reports-section",   defaultTitle: "Доклады в рацию" },
-  { id: "gov-wave",          defaultTitle: "Гос. волна",      hasContent: true },
+  { id: "gov-wave",          defaultTitle: "Гос. волна" },
   { id: "report-generation", defaultTitle: "Генерация отчётов" },
   { id: "report-compiler",   defaultTitle: "Составитель докладов" },
   { id: "rzd-website",       defaultTitle: "Официальные уведомления" },
@@ -58,10 +58,27 @@ function flattenCards(value: any, category = ""): any[] {
   return []
 }
 
-function getStaticContent(sectionId: string): { main?: any[]; additional?: any[] } | null {
+function getStaticContent(sectionId: string): { main?: any[]; additional?: any[]; briefing?: any[] } | null {
+  if (sectionId === "retro-train") {
+    return { main: flattenCards((contentData as any).retro, "Ретропоезд") }
+  }
+
   const source: any = (contentData as any)[sectionId]
   if (!source) return null
-  if (sectionId === "lectures") return { main: flattenCards(source.main), additional: flattenCards(source.additional) }
+  if (sectionId === "lectures") {
+    return {
+      main: flattenCards(source.main, "Основные лекции"),
+      additional: flattenCards(source.additional, "Дополнительные лекции"),
+      briefing: flattenCards(source.briefing, "Инструктаж"),
+    }
+  }
+  if (sectionId === "events") {
+    return {
+      main: flattenCards(source.cleaning, "Уборка"),
+      additional: flattenCards(source.technical, "Технические осмотры"),
+      briefing: flattenCards(source.stations, "Осмотры станций и переездов"),
+    }
+  }
   if (sectionId === "exams") return { main: flattenCards(source.theoretical, "Теоретические вопросы"), additional: flattenCards(source.practical, "Практические вопросы") }
   if (source.main || source.additional) return { main: flattenCards(source.main), additional: flattenCards(source.additional) }
   return { main: flattenCards(source, sectionId) }
@@ -88,9 +105,10 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
 
   // Content editing state
   const [contentEditingId, setContentEditingId] = useState<string | null>(null)
-  const [contentEditTab, setContentEditTab] = useState<"main" | "additional">("main")
+  const [contentEditTab, setContentEditTab] = useState<"main" | "additional" | "briefing">("main")
   const [editedLectures, setEditedLectures] = useState<any[]>([])
   const [editedLecturesAdd, setEditedLecturesAdd] = useState<any[]>([])
+  const [editedBriefing, setEditedBriefing] = useState<any[]>([])
   const [expandedLecture, setExpandedLecture] = useState<string | null>(null)
 
   const [activeTab, setActiveTab] = useState<TabType>("appearance")
@@ -149,11 +167,26 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
     const staticContent = getStaticContent(section.id)
     if (!staticContent) return
     const ov = overrides[section.id]
-    const mainData = ov?.content_override?.main ?? staticContent.main ?? []
-    const addData = ov?.content_override?.additional ?? staticContent.additional ?? []
+    const existingContent = ov?.content_override
+    const isLegacyEventOverride = section.id === "events"
+      && Array.isArray(existingContent?.main)
+      && !existingContent?.additional
+      && !existingContent?.briefing
+    const legacyEventItems = (category: string) =>
+      isLegacyEventOverride ? existingContent.main.filter((item: any) => item.category === category) : []
+    const mainData = isLegacyEventOverride
+      ? legacyEventItems("cleaning")
+      : existingContent?.main ?? staticContent.main ?? []
+    const addData = isLegacyEventOverride
+      ? legacyEventItems("technical")
+      : existingContent?.additional ?? staticContent.additional ?? []
+    const briefingData = isLegacyEventOverride
+      ? legacyEventItems("stations")
+      : existingContent?.briefing ?? staticContent.briefing ?? []
     // Deep clone
     setEditedLectures(JSON.parse(JSON.stringify(mainData)))
     setEditedLecturesAdd(JSON.parse(JSON.stringify(addData)))
+    setEditedBriefing(JSON.parse(JSON.stringify(briefingData)))
     setContentEditingId(section.id)
     setContentEditTab("main")
     setExpandedLecture(null)
@@ -161,10 +194,12 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
 
   const cancelContentEdit = () => { setContentEditingId(null) }
 
-  const getCurrentList = () => contentEditTab === "main" ? editedLectures : editedLecturesAdd
+  const getCurrentList = () =>
+    contentEditTab === "main" ? editedLectures : contentEditTab === "additional" ? editedLecturesAdd : editedBriefing
   const setCurrentList = (list: any[]) => {
     if (contentEditTab === "main") setEditedLectures(list)
-    else setEditedLecturesAdd(list)
+    else if (contentEditTab === "additional") setEditedLecturesAdd(list)
+    else setEditedBriefing(list)
   }
 
   const handleContentSave = async () => {
@@ -177,6 +212,7 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
       : items
     if (staticContent?.main !== undefined) contentOverride.main = serialize(editedLectures)
     if (staticContent?.additional !== undefined) contentOverride.additional = serialize(editedLecturesAdd)
+    if (staticContent?.briefing !== undefined) contentOverride.briefing = serialize(editedBriefing)
     await upsertBuiltinContent(contentEditingId, contentOverride, actor)
     await reload()
     window.dispatchEvent(new Event("builtinOverridesUpdated"))
@@ -220,10 +256,18 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
     list[lectureIdx] = { ...list[lectureIdx], answers }
     setCurrentList(list)
   }
-  const addLecture = () => {
+  const addContentItem = () => {
     const list = getCurrentList()
-    const newId = `lec-${Date.now()}`
-    setCurrentList([...list, { id: newId, title: "Новая лекция", number: list.length + 1, content: [""] }])
+    const newId = `item-${Date.now()}`
+    const title = contentEditingId === "lectures"
+      ? contentEditTab === "briefing" ? "Новый инструктаж" : "Новая лекция"
+      : contentEditingId === "training" ? "Новая тренировка"
+        : contentEditingId === "events" ? "Новое мероприятие"
+          : contentEditingId === "exams" ? "Новый вопрос"
+            : contentEditingId === "interviews" ? "Новый этап"
+              : contentEditingId === "retro-train" ? "Новый шаблон"
+                : "Новая карточка"
+    setCurrentList([...list, { id: newId, title, number: list.length + 1, content: [""] }])
     setExpandedLecture(newId)
   }
   const removeLecture = (lectureIdx: number) => {
@@ -244,9 +288,25 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
   if (contentEditingId) {
     const section = BUILTIN_SECTIONS.find((s) => s.id === contentEditingId)!
     const staticContent = getStaticContent(contentEditingId)!
-    const hasAdditional = (staticContent.additional?.length ?? 0) > 0 || contentEditingId === "lectures" || contentEditingId === "training"
+    const contentTabs = (["main", "additional", "briefing"] as const).filter((tab) => staticContent[tab] !== undefined)
+    const hasAdditional = contentTabs.length > 1
     const displayList = getCurrentList()
     const hasOverride = !!overrides[contentEditingId]?.content_override
+    const categoryLabels: Record<"main" | "additional" | "briefing", string> = contentEditingId === "events"
+      ? { main: "Уборка", additional: "Тех. осмотры", briefing: "Осмотры станций и переездов" }
+      : contentEditingId === "exams"
+        ? { main: "Теоретические", additional: "Практические", briefing: "Инструктаж" }
+        : contentEditingId === "lectures"
+          ? { main: "Основные", additional: "Дополнительные", briefing: "Инструктаж" }
+          : { main: "Основные", additional: "Дополнительные", briefing: "Инструктаж" }
+    const addItemNoun = contentEditingId === "lectures"
+      ? contentEditTab === "briefing" ? "инструктаж" : "лекцию"
+      : contentEditingId === "training" ? "тренировку"
+        : contentEditingId === "events" ? "мероприятие"
+          : contentEditingId === "exams" ? "вопрос"
+            : contentEditingId === "interviews" ? "этап"
+              : contentEditingId === "retro-train" ? "шаблон"
+                : "карточку"
 
     return (
       <div className="space-y-3">
@@ -266,15 +326,16 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
 
         {/* Category tabs */}
         {hasAdditional && (
-          <div className={`flex gap-1 p-1 rounded-xl border ${border}`} style={{ backgroundColor: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)" }}>
-            {(["main", "additional"] as const).map((tab) => (
+          <div className={`flex flex-wrap gap-1 rounded-xl border p-1 ${border}`} style={{ backgroundColor: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)" }}>
+            {contentTabs.map((tab) => (
               <button
                 key={tab}
+                type="button"
                 onClick={() => setContentEditTab(tab)}
-                className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors`}
+                className="flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors"
                 style={contentEditTab === tab ? { backgroundColor: tieColor, color: "#fff" } : { color: isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.4)" }}
               >
-                {tab === "main" ? "Основные" : "Дополнительные"}
+                {categoryLabels[tab]}
               </button>
             ))}
           </div>
@@ -300,7 +361,7 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
                   <button
                     onClick={(e) => { e.stopPropagation(); removeLecture(lectureIdx) }}
                     className="p-1 rounded hover:bg-red-500/20 flex-shrink-0"
-                    title="Удалить лекцию"
+                    title={`Удалить ${addItemNoun}`}
                   >
                     <Trash2 className="w-3 h-3 text-red-500" />
                   </button>
@@ -370,11 +431,11 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
 
         {/* Add lecture */}
         <button
-          onClick={addLecture}
+          onClick={addContentItem}
           className={`flex items-center gap-1.5 text-xs font-medium px-3 py-2 rounded-xl border border-dashed transition-colors w-full justify-center ${isDark ? "border-white/20 text-white/50 hover:text-white hover:border-white/40" : "border-black/20 text-black/40 hover:text-black hover:border-black/40"}`}
         >
           <Plus className="w-3.5 h-3.5" />
-          {contentEditingId === "lectures" || contentEditingId === "training" ? "Добавить лекцию" : "Добавить карточку"}
+          Добавить {addItemNoun}
         </button>
 
         {/* Actions */}
