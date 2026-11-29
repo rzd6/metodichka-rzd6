@@ -48,7 +48,7 @@ function decodeHtml(value: string): string {
 
 function extractPostContent(html: string): string {
   const marker = html.search(/<[^>]*data-role=["']commentContent["'][^>]*>/i)
-  if (marker < 0) return html
+  if (marker < 0) return ""
   const openingEnd = html.indexOf(">", marker) + 1
   const tags = /<\/?div\b[^>]*>/gi
   tags.lastIndex = marker
@@ -71,6 +71,34 @@ function htmlToText(html: string): string {
     .replace(/\n\s*\n+/g, "\n")
     .trim()
     .slice(0, MAX_BIO_CHARS)
+}
+
+function markdownToBioText(markdown: string): string {
+  const bioStart = markdown.search(/(?:^|\n)\s*(?:[-*+]\s*)?(?:\*{0,2}\s*)?(?:\d+[.)]\s*)?(?:Имя Фамилия|ФИО|Пол|Национальность|Возраст|Дата(?: и место)? рождения|Место текущего проживания|Семья)\s*:/i)
+  if (bioStart < 0) return ""
+  let content = markdown.slice(bioStart)
+  const postEnd = content.search(/\n\s*(?:#{1,6}\s*)?(?:Поделиться сообщением|Пожаловаться|Ответить|Ссылка на сообщение)\b/i)
+  if (postEnd >= 0) content = content.slice(0, postEnd)
+
+  return decodeHtml(content
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s*/gm, "")
+    .replace(/\*{1,3}|_{1,3}|~~/g, "")
+    .replace(/^\s*[-*_]{3,}\s*$/gm, "")
+    .replace(/<[^>]+>/g, " "))
+    .replace(/[\t\u00a0 ]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim()
+    .slice(0, MAX_BIO_CHARS)
+}
+
+async function readLimitedText(response: Response): Promise<string> {
+  const contentLength = Number(response.headers.get("content-length") ?? 0)
+  if (contentLength > MAX_PAGE_BYTES) throw new Error("Страница темы слишком большая для автоматической проверки.")
+  const bytes = await response.arrayBuffer()
+  if (bytes.byteLength > MAX_PAGE_BYTES) throw new Error("Страница темы слишком большая для автоматической проверки.")
+  return new TextDecoder().decode(bytes)
 }
 
 function extractTopicTitle(html: string): string {
@@ -162,32 +190,63 @@ export async function POST(request: NextRequest) {
       return responseError(error, 400)
     }
 
-    let forumResponse: Response
+    let html = ""
+    let text = ""
+    let title = ""
+    let topicDate: string | undefined
+
     try {
-      forumResponse = await fetch(url, {
+      const forumResponse = await fetch(url, {
         headers: { "User-Agent": "Mozilla/5.0 (compatible; RZD-BioReview/1.0)" },
         signal: AbortSignal.timeout(12_000),
         redirect: "manual",
       })
-    } catch {
-      return responseError(new Error("Не удалось загрузить тему с форума. Проверьте ссылку и попробуйте ещё раз."), 502)
-    }
-    if (!forumResponse.ok) {
-      return responseError(new Error(`Форум не открыл тему (HTTP ${forumResponse.status}).`), 422)
-    }
-    const contentLength = Number(forumResponse.headers.get("content-length") ?? 0)
-    if (contentLength > MAX_PAGE_BYTES) {
-      return responseError(new Error("Страница темы слишком большая для автоматической проверки."), 413)
+      if (forumResponse.ok) {
+        html = await readLimitedText(forumResponse)
+        text = htmlToText(html)
+        title = extractTopicTitle(html)
+        topicDate = extractTopicDate(html)
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("слишком большая")) {
+        return responseError(error, 413)
+      }
     }
 
-    const html = await forumResponse.text()
-    const text = htmlToText(html)
     if (text.length < 100) {
-      return responseError(new Error("Не удалось извлечь текст биографии по этой ссылке. Проверьте доступность темы на форуме."), 422)
+      try {
+        const readerResponse = await fetch(`https://r.jina.ai/${url.href}`, {
+          headers: {
+            Accept: "text/plain",
+            "X-Return-Format": "markdown",
+          },
+          signal: AbortSignal.timeout(25_000),
+          redirect: "error",
+        })
+        if (!readerResponse.ok) {
+          return responseError(new Error("Не удалось прочитать тему форума через резервный текстовый прокси."), 502)
+        }
+        const markdown = await readLimitedText(readerResponse)
+        text = markdownToBioText(markdown)
+        title ||= markdown.match(/^Title:\s*(.+)$/im)?.[1]?.trim() ?? ""
+        const publishedTime = markdown.match(/^Published Time:\s*(.+)$/im)?.[1]?.trim()
+        if (publishedTime && !topicDate) {
+          const publishedDate = new Date(publishedTime)
+          if (!Number.isNaN(publishedDate.getTime())) topicDate = publishedDate.toISOString().slice(0, 10)
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("слишком большая")) {
+          return responseError(error, 413)
+        }
+        return responseError(new Error("Форум блокирует прямую загрузку, а резервное чтение темы не удалось. Проверьте, что тема общедоступна."), 502)
+      }
     }
 
-    const title = extractTopicTitle(html) || "Биография по ссылке"
-    const topicDate = extractTopicDate(html)
+    if (text.length < 100) {
+      return responseError(new Error("Не удалось извлечь текст биографии по этой ссылке. Убедитесь, что в теме опубликована биография и она доступна без входа."), 422)
+    }
+
+    title ||= "Биография по ссылке"
     const isRzd = payload.isRzd === true
     const system = [
       "Ты — помощник руководителя, который анализирует RP-биографии по правилам форума MTA Province и требованиям ОАО «РЖД».",

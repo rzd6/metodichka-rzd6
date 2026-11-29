@@ -146,6 +146,7 @@ export function RpBioCheckSection() {
           <form className="flex flex-col gap-4" onSubmit={runCheck}>
             <div className="flex flex-col gap-2">
               <Label htmlFor="bio-url">Ссылка на тему форума</Label>
+              <p className={`text-xs ${muted}`}>Если форум блокирует прямую загрузку, публичная тема будет обработана текстовым сервисом r.jina.ai.</p>
               <Input
                 id="bio-url"
                 type="url"
