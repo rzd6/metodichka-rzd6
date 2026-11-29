@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import { generateText, gateway, Output } from "ai"
+import { groq } from "@ai-sdk/groq"
+import { generateText, Output } from "ai"
 import { z } from "zod"
 import { getSupabaseServer } from "@/lib/supabase-server"
 import { normalizeStoredRole } from "@/data/roles"
@@ -144,7 +145,7 @@ function responseError(error: unknown, status = 400) {
 
 async function generateBioReview(system: string, prompt: string) {
   const result = await generateText({
-    model: gateway("openai/gpt-oss-120b"),
+    model: groq("openai/gpt-oss-120b"),
     output: Output.object({ schema: analysisSchema }),
     system,
     prompt,
