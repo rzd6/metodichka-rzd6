@@ -105,7 +105,10 @@ function splitMarkdownPost(markdown: string): { bioText: string; laterContent: s
   if (bioStart < 0) return { bioText: "", laterContent: "" }
 
   const content = markdown.slice(bioStart)
-  const postEnd = content.search(/\n\s*(?:#{1,6}\s*)?(?:Поделиться сообщением|Пожаловаться|Ответить|Ссылка на сообщение)\b/i)
+  const shareBoundary = content.search(/\n\s*(?:#{1,6}\s*)?(?:Поделиться сообщением|Пожаловаться|Ответить|Ссылка на сообщение)\b/i)
+  const nextReplyBoundary = content.search(/\n\s*#{2,6}\s+[^\n]+\s+\d+\s*$/im)
+  const boundaries = [shareBoundary, nextReplyBoundary].filter((index) => index >= 0)
+  const postEnd = boundaries.length > 0 ? Math.min(...boundaries) : -1
   if (postEnd < 0) return { bioText: "", laterContent: "" }
 
   const postMarkdown = content.slice(0, postEnd)
