@@ -27,6 +27,7 @@ type Review = {
   reviewerName: string
   createdAt: string
   isRzd: boolean
+  moderationStatus?: string
   ai: {
     summary: string
     findings: ReviewFinding[]
@@ -129,7 +130,7 @@ export function RpBioCheckSection() {
           <h1 id="rp-bio-heading" className="text-2xl font-bold sm:text-3xl" style={{ color }}>
             Проверка РП-биографий
           </h1>
-          <p className={`mt-1 text-sm ${muted}`}>AI-анализ открытой темы форума без переписывания биографии</p>
+          <p className={`mt-1 text-sm ${muted}`}>Проверяется только первое сообщение; ответы по теме показываются отдельно</p>
         </div>
       </header>
 
@@ -139,7 +140,7 @@ export function RpBioCheckSection() {
             <ShieldCheck className="size-5" style={{ color }} aria-hidden="true" />Новая проверка
           </h2>
           <p className={`text-sm ${muted}`}>
-            Вставьте ссылку на тему. Система сама загрузит её содержимое и вернёт общий вывод с конкретными недочётами.
+            Вставьте ссылку на тему. Система проверит основную часть первого сообщения, а ответ об одобрении при наличии покажет отдельно.
           </p>
         </CardHeader>
         <CardContent>
@@ -230,6 +231,14 @@ export function RpBioCheckSection() {
                 </div>
                 <p className={`text-sm leading-relaxed ${muted}`}>{selected.ai.summary}</p>
               </div>
+
+              {selected.moderationStatus && (
+                <aside className={`rounded-xl border p-4 ${dark ? "border-white/10 bg-white/[0.03]" : "border-black/10 bg-black/[0.02]"}`} aria-label="Ответ в теме отдельно от биографии">
+                  <h3 className="font-semibold">Отдельный ответ в теме</h3>
+                  <p className={`mt-1 text-sm ${muted}`}>{selected.moderationStatus}</p>
+                  <p className={`mt-1 text-xs ${muted}`}>Ответ не учитывался при AI-анализе биографии.</p>
+                </aside>
+              )}
 
               <div>
                 <h3 className="mb-2 font-semibold">Недочёты</h3>
