@@ -1,7 +1,7 @@
 "use client"
 
 import { contentData } from "@/data/content"
-import { Copy, Check, Briefcase } from "lucide-react"
+import { Copy, Check, Briefcase, ChevronDown } from "lucide-react"
 import { useState, useEffect } from "react"
 import { useTheme } from "@/contexts/theme-context"
 import { getThemeColor } from "@/lib/theme-utils"
@@ -21,6 +21,7 @@ function getUserReportPrefs(): { gender: UserGender } {
 
 export function InterviewsSection() {
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null)
+  const [collapsedInterviewIds, setCollapsedInterviewIds] = useState<Set<string>>(new Set())
   const [contentOverride, setContentOverride] = useState<any>(null)
   const { theme } = useTheme()
 
@@ -159,10 +160,28 @@ export function InterviewsSection() {
             <h3 className={`mb-4 flex items-center gap-3 font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
               <Briefcase className="size-5 shrink-0" style={{ color: getTieColor() }} aria-hidden="true" />
               <span>{interview.number ?? index + 1}. {interview.title}</span>
+              <button
+                type="button"
+                aria-expanded={!collapsedInterviewIds.has(interview.id)}
+                aria-label={`${collapsedInterviewIds.has(interview.id) ? "Развернуть" : "Свернуть"} этап ${interview.number ?? index + 1}`}
+                className="ml-auto rounded-md p-2 text-current/70 transition hover:bg-black/5 hover:text-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+                onClick={() => setCollapsedInterviewIds((current) => {
+                  const next = new Set(current)
+                  if (next.has(interview.id)) next.delete(interview.id)
+                  else next.add(interview.id)
+                  return next
+                })}
+              >
+                <ChevronDown className={`size-4 transition-transform ${collapsedInterviewIds.has(interview.id) ? "-rotate-90" : ""}`} aria-hidden="true" />
+              </button>
             </h3>
-            {interview.id === "interview5" && renderNote(notesByInterviewId[interview.id] ?? "")}
-            <div>{renderContent(interview.content, interview.id)}</div>
-            {interview.id !== "interview5" && notesByInterviewId[interview.id] && renderNote(notesByInterviewId[interview.id] ?? "")}
+            {!collapsedInterviewIds.has(interview.id) && (
+              <>
+                {interview.id === "interview5" && renderNote(notesByInterviewId[interview.id] ?? "")}
+                <div>{renderContent(interview.content, interview.id)}</div>
+                {interview.id !== "interview5" && notesByInterviewId[interview.id] && renderNote(notesByInterviewId[interview.id] ?? "")}
+              </>
+            )}
           </article>
         ))}
       </section>
