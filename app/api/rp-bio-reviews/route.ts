@@ -105,7 +105,7 @@ function splitMarkdownPost(markdown: string): { bioText: string; laterContent: s
   if (bioStart < 0) return { bioText: "", laterContent: "" }
 
   const content = markdown.slice(bioStart)
-  const shareBoundary = content.search(/\n\s*(?:#{1,6}\s*)?(?:Поделиться сообщением|Пожаловаться|Ответить|Ссылка на сообщение)\b/i)
+  const shareBoundary = content.search(/\n\s*(?:#{1,6}\s*)?(?:Поделиться сообщением|Пожаловаться|Ответить|Ссылка на сообщение)(?=$|[\s.,!?])/i)
   const nextReplyBoundary = content.search(/\n\s*#{2,6}\s+[^\n]+\s+\d+\s*$/im)
   const boundaries = [shareBoundary, nextReplyBoundary].filter((index) => index >= 0)
   const postEnd = boundaries.length > 0 ? Math.min(...boundaries) : -1
@@ -129,7 +129,7 @@ function splitMarkdownPost(markdown: string): { bioText: string; laterContent: s
 
 function extractApprovalStatus(content: string): string | undefined {
   const plainText = decodeHtml(content.replace(/<[^>]+>/g, " "))
-  return /\bбиография\s+(?:успешно\s+)?одобрена\b/i.test(plainText)
+  return /биография\s+(?:успешно\s+)?одобрена/i.test(plainText)
     ? "Биография одобрена"
     : undefined
 }
