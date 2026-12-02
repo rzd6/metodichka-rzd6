@@ -774,7 +774,11 @@ export function ReportGenerationSection() {
     setActivityType("")
     setCustomActivityType("") // Reset custom activity type
     setCurrentUploadTarget(target)
+    const isScreenshotBatch = target === "weekly" && files.length > 0 && files.every((file) => file.type.startsWith("image/"))
     setShowTitleDialog(true)
+    if (isScreenshotBatch) {
+      void analyzeScreenshots(files, target, true)
+    }
   }
 
   const handleDragEnter = (e: React.DragEvent) => {
@@ -833,8 +837,12 @@ export function ReportGenerationSection() {
     )
   }
 
-  const analyzeScreenshots = async () => {
-    const imageFiles = pendingFiles.filter((file) => file.type.startsWith("image/"))
+  const analyzeScreenshots = async (
+    filesToAnalyze: File[] = pendingFiles,
+    target: typeof currentUploadTarget = currentUploadTarget,
+    uploadAutomatically = false,
+  ) => {
+    const imageFiles = filesToAnalyze.filter((file) => file.type.startsWith("image/"))
     if (imageFiles.length === 0) {
       toast({ title: "Нет изображений", description: "Для AI-проверки добавьте скриншоты в формате изображения.", variant: "destructive" })
       return
@@ -873,10 +881,14 @@ export function ReportGenerationSection() {
         return `${leftDate}T${leftTime}`.localeCompare(`${rightDate}T${rightTime}`)
       })
       const orderedFiles = screenshots.map((item) => item.file)
-      const otherFiles = pendingFiles.filter((file) => !file.type.startsWith("image/"))
+      const otherFiles = filesToAnalyze.filter((file) => !file.type.startsWith("image/"))
       setPendingFiles([...orderedFiles, ...otherFiles])
       setScreenshotAnalysis({ summary: result.summary, week: result.week, screenshots, groups })
+      if (uploadAutomatically && target === "weekly") {
+        await uploadScreenshotGroups(groups, target)
+      }
     } catch (error) {
+      if (uploadAutomatically) setShowTitleDialog(true)
       toast({
         title: "Не удалось проверить скриншоты",
         description: error instanceof Error ? error.message : "Попробуйте отправить меньше изображений.",
@@ -895,12 +907,11 @@ export function ReportGenerationSection() {
     }
   }
 
-  const uploadAllScreenshotGroups = async () => {
-    if (!screenshotAnalysis || currentUploadTarget !== "weekly") return
+  const uploadScreenshotGroups = async (groups: ScreenshotAnalysisGroup[], target: typeof currentUploadTarget) => {
     setIsUploadingAnalyzedGroups(true)
     let uploadedGroups = 0
-    for (const group of screenshotAnalysis.groups) {
-      const uploaded = await addEntry(group.screenshots.map((item) => item.file), "weekly", {
+    for (const group of groups) {
+      const uploaded = await addEntry(group.screenshots.map((item) => item.file), target, {
         title: group.activityTitle,
         activityType: group.activityType,
         keepDialogOpen: true,
@@ -916,10 +927,15 @@ export function ReportGenerationSection() {
     setCustomActivityType("")
     setScreenshotAnalysis(null)
     toast({
-      title: uploadedGroups === screenshotAnalysis.groups.length ? "Группы загружены" : "Загрузка завершена частично",
-      description: `Загружено групп: ${uploadedGroups} из ${screenshotAnalysis.groups.length}.`,
-      variant: uploadedGroups === screenshotAnalysis.groups.length ? "default" : "destructive",
+      title: uploadedGroups === groups.length ? "Группы загружены" : "Загрузка завершена частично",
+      description: `Загружено групп: ${uploadedGroups} из ${groups.length}.`,
+      variant: uploadedGroups === groups.length ? "default" : "destructive",
     })
+  }
+
+  const uploadAllScreenshotGroups = async () => {
+    if (!screenshotAnalysis || currentUploadTarget !== "weekly") return
+    await uploadScreenshotGroups(screenshotAnalysis.groups, "weekly")
   }
 
   const splitFilesIntoBatches = (files: File[]): File[][] => {
@@ -3862,7 +3878,7 @@ export function ReportGenerationSection() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={analyzeScreenshots}
+                    onClick={() => analyzeScreenshots()}
                     disabled={isAnalyzingScreenshots || isUploading || isUploadingAnalyzedGroups || pendingFiles.every((file) => !file.type.startsWith("image/"))}
                   >
                     {isAnalyzingScreenshots ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <Sparkles data-icon="inline-start" />}
@@ -3969,7 +3985,7 @@ export function ReportGenerationSection() {
                 <p className="text-xs text-muted-foreground">ИИ-проверка может ошибаться. Сверьте предложенные группы и замечания перед сохранением.</p>
               </section>
             )}
-            {currentUploadTarget === "pto" || currentUploadTarget === "cdud" ? (
+            {currentUploadTarget === "weekly" ? null : currentUploadTarget === "pto" || currentUploadTarget === "cdud" ? (
               <div className="space-y-2">
                 <Label className={theme.mode === "dark" ? "text-white" : "text-gray-900"}>
                   Выполненное требование *
@@ -4081,11 +4097,11 @@ export function ReportGenerationSection() {
             </Button>
             <Button
               onClick={handleConfirmUpload}
-              disabled={isUploading || !entryTitle}
+              disabled={isUploading || isAnalyzingScreenshots || isUploadingAnalyzedGroups || !entryTitle}
               className="text-white"
               style={{ backgroundColor: getTieColor() }}
             >
-              {isUploading ? "Загрузка..." : "Загрузить"}
+              {isUploading ? "Загрузка..." : currentUploadTarget === "weekly" ? "Загрузить выбранное" : "Загрузить"}
             </Button>
           </DialogFooter>
         </DialogContent>

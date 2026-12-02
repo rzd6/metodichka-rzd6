@@ -73,7 +73,16 @@ function readFilenameTimestamp(filename: string) {
 export async function POST(request: NextRequest) {
   try {
     const origin = request.headers.get("origin")
-    if (!origin || new URL(origin).origin !== request.nextUrl.origin) {
+    const requestHost = (request.headers.get("x-forwarded-host") ?? request.headers.get("host"))
+      ?.split(",")[0]
+      .trim()
+    let originHost: string | null = null
+    try {
+      originHost = origin ? new URL(origin).host : null
+    } catch {
+      originHost = null
+    }
+    if (!requestHost || !originHost || originHost.toLowerCase() !== requestHost.toLowerCase()) {
       return NextResponse.json({ error: "Запрос должен поступать с этого сайта" }, { status: 403 })
     }
 

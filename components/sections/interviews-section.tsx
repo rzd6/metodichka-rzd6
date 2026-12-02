@@ -21,7 +21,9 @@ function getUserReportPrefs(): { gender: UserGender } {
 
 export function InterviewsSection() {
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null)
-  const [collapsedInterviewIds, setCollapsedInterviewIds] = useState<Set<string>>(new Set())
+  const [collapsedInterviewIds, setCollapsedInterviewIds] = useState<Set<string>>(
+    () => new Set(contentData.interviews.map((interview) => interview.id)),
+  )
   const [contentOverride, setContentOverride] = useState<any>(null)
   const { theme } = useTheme()
 
