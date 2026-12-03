@@ -48,7 +48,7 @@ export function GovWaveSection() {
         </div>
              </div>
 
-      <Accordion type="multiple" defaultValue={[]} className="space-y-4">
+      <Accordion type="single" collapsible className="space-y-4">
         {waveCategories.map((category) => (
           <AccordionItem
             key={category.id}

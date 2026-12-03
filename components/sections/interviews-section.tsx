@@ -1,8 +1,9 @@
 "use client"
 
 import { contentData } from "@/data/content"
-import { Copy, Check, Briefcase, ChevronDown } from "lucide-react"
+import { Copy, Check, Briefcase } from "lucide-react"
 import { useState, useEffect } from "react"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { useTheme } from "@/contexts/theme-context"
 import { getThemeColor } from "@/lib/theme-utils"
 import { clipboardCopy } from "@/lib/clipboard"
@@ -21,9 +22,6 @@ function getUserReportPrefs(): { gender: UserGender } {
 
 export function InterviewsSection() {
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null)
-  const [collapsedInterviewIds, setCollapsedInterviewIds] = useState<Set<string>>(
-    () => new Set(contentData.interviews.map((interview) => interview.id)),
-  )
   const [contentOverride, setContentOverride] = useState<any>(null)
   const { theme } = useTheme()
 
@@ -149,44 +147,27 @@ export function InterviewsSection() {
         </div>
             </div>
 
-      <section
-        aria-label="Этапы собеседования"
-        className={`overflow-hidden rounded-2xl border-2 ${theme.mode === "dark" ? "border-white/10 bg-[#0f1419]/50" : "border-gray-200 bg-white"}`}
-      >
+      <Accordion type="multiple" className="flex flex-col gap-4" aria-label="Этапы собеседования">
         {(contentOverride?.main ?? contentData.interviews).map((interview: any, index: number) => (
-          <article
+          <AccordionItem
             key={interview.id}
-            className={`px-4 py-5 sm:px-6 ${index > 0 ? "border-t" : ""}`}
-            style={index > 0 ? { borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" } : undefined}
+            value={interview.id}
+            className={`overflow-hidden rounded-2xl border-2 ${theme.mode === "dark" ? "border-white/10 bg-[#0f1419]/50" : "border-gray-200 bg-white"}`}
           >
-            <h3 className={`mb-4 flex items-center gap-3 font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
-              <Briefcase className="size-5 shrink-0" style={{ color: getTieColor() }} aria-hidden="true" />
-              <span>{interview.number ?? index + 1}. {interview.title}</span>
-              <button
-                type="button"
-                aria-expanded={!collapsedInterviewIds.has(interview.id)}
-                aria-label={`${collapsedInterviewIds.has(interview.id) ? "Развернуть" : "Свернуть"} этап ${interview.number ?? index + 1}`}
-                className="ml-auto rounded-md p-2 text-current/70 transition hover:bg-black/5 hover:text-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-                onClick={() => setCollapsedInterviewIds((current) => {
-                  const next = new Set(current)
-                  if (next.has(interview.id)) next.delete(interview.id)
-                  else next.add(interview.id)
-                  return next
-                })}
-              >
-                <ChevronDown className={`size-4 transition-transform ${collapsedInterviewIds.has(interview.id) ? "-rotate-90" : ""}`} aria-hidden="true" />
-              </button>
-            </h3>
-            {!collapsedInterviewIds.has(interview.id) && (
-              <>
-                {interview.id === "interview5" && renderNote(notesByInterviewId[interview.id] ?? "")}
-                <div>{renderContent(interview.content, interview.id)}</div>
-                {interview.id !== "interview5" && notesByInterviewId[interview.id] && renderNote(notesByInterviewId[interview.id] ?? "")}
-              </>
-            )}
-          </article>
+            <AccordionTrigger className="px-6 py-4 hover:no-underline">
+              <div className={`flex items-center gap-3 font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
+                <Briefcase className="size-5 shrink-0" style={{ color: getTieColor() }} aria-hidden="true" />
+                <span>{interview.number ?? index + 1}. {interview.title}</span>
+              </div>
+            </AccordionTrigger>
+            <AccordionContent className="px-6 pb-6">
+              {interview.id === "interview5" && renderNote(notesByInterviewId[interview.id] ?? "")}
+              <div>{renderContent(interview.content, interview.id)}</div>
+              {interview.id !== "interview5" && notesByInterviewId[interview.id] && renderNote(notesByInterviewId[interview.id] ?? "")}
+            </AccordionContent>
+          </AccordionItem>
         ))}
-      </section>
+      </Accordion>
     </div>
   )
 }
