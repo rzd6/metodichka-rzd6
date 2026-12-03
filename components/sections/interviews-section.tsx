@@ -147,7 +147,7 @@ export function InterviewsSection() {
         </div>
             </div>
 
-      <Accordion type="multiple" className="flex flex-col gap-4" aria-label="Этапы собеседования">
+      <Accordion type="single" collapsible className="flex flex-col gap-4" aria-label="Этапы собеседования">
         {(contentOverride?.main ?? contentData.interviews).map((interview: any, index: number) => (
           <AccordionItem
             key={interview.id}

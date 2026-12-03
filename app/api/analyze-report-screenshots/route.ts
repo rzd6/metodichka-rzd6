@@ -199,6 +199,19 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ summary: result.output.summary, week, screenshots })
   } catch (error) {
     console.error("[api/analyze-report-screenshots] analysis failed", error)
+
+    const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined
+    const errorDetails = [error instanceof Error ? error.message : "", cause instanceof Error ? cause.message : ""]
+      .join(" ")
+      .toLowerCase()
+
+    if (errorDetails.includes("customer_verification_required") || errorDetails.includes("add a credit card")) {
+      return NextResponse.json(
+        { error: "Проверка временно недоступна: для AI Gateway нужно подключить оплату в панели Vercel и повторить запрос." },
+        { status: 503 },
+      )
+    }
+
     return NextResponse.json({ error: "Не удалось проверить скриншоты. Попробуйте уменьшить количество изображений или отправить их позже." }, { status: 502 })
   }
 }
