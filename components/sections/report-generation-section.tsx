@@ -20,6 +20,8 @@ import {
   Info,
   CheckCircle2,
   Circle,
+  Sparkles,
+  LoaderCircle,
 } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { useToast } from "@/hooks/use-toast"
@@ -67,6 +69,39 @@ const ACTIVITY_TYPES = [
   "РП уборка",
   "Тех. осмотр поезда",
 ] as const
+
+type ScreenshotAnalysisItem = {
+  index: number
+  capturedDate: string | null
+  capturedTime: string | null
+  isCurrentWeek: boolean | null
+  hudTimeVisible: boolean
+  serverSignatureVisible: boolean
+  requiredChatPhraseVisible: boolean
+  chatExcerpt: string | null
+  activityType: string
+  activityTitle: string
+  groupId: string
+  shotNumber: number
+  expectedShots: number | null
+  issues: string[]
+  file: File
+}
+
+type ScreenshotAnalysisGroup = {
+  id: string
+  activityTitle: string
+  activityType: string
+  screenshots: ScreenshotAnalysisItem[]
+  expectedShots: number | null
+}
+
+type ScreenshotAnalysis = {
+  summary: string
+  week: { start: string; end: string }
+  screenshots: ScreenshotAnalysisItem[]
+  groups: ScreenshotAnalysisGroup[]
+}
 
 interface WorkEntry {
   id: string
@@ -511,6 +546,10 @@ export function ReportGenerationSection() {
 
   const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const [previewUrls, setPreviewUrls] = useState<string[]>([])
+  const [screenshotAnalysis, setScreenshotAnalysis] = useState<ScreenshotAnalysis | null>(null)
+  const [isAnalyzingScreenshots, setIsAnalyzingScreenshots] = useState(false)
+  const [analysisProgress, setAnalysisProgress] = useState<{ completed: number; total: number } | null>(null)
+  const [isUploadingAnalyzedGroups, setIsUploadingAnalyzedGroups] = useState(false)
   const [entryTitle, setEntryTitle] = useState("")
   const [activityType, setActivityType] = useState("")
   const [customActivityType, setCustomActivityType] = useState("") // Added state for custom activity type
@@ -531,6 +570,7 @@ export function ReportGenerationSection() {
 
   const MAX_FILE_SIZE = 15 * 1024 * 1024
   const MAX_BATCH_SIZE = 3.5 * 1024 * 1024 // Leave room for multipart/form-data overhead on hosted runtimes
+  const MAX_ANALYSIS_BATCH_FILES = 3
 
   // Helper function to load data from localStorage for specific report types
   const loadReportData = (key: string, setter: React.Dispatch<React.SetStateAction<any>>, preservePosition = false) => {
@@ -730,12 +770,17 @@ export function ReportGenerationSection() {
   }, [pendingFiles])
 
   const processFiles = (files: File[], target: typeof currentUploadTarget = currentUploadTarget) => {
+    setScreenshotAnalysis(null)
     setPendingFiles(files)
     setEntryTitle("")
     setActivityType("")
     setCustomActivityType("") // Reset custom activity type
     setCurrentUploadTarget(target)
+    const isScreenshotBatch = target === "weekly" && files.length > 0 && files.every((file) => file.type.startsWith("image/"))
     setShowTitleDialog(true)
+    if (isScreenshotBatch) {
+      void analyzeScreenshots(files, target, true)
+    }
   }
 
   const handleDragEnter = (e: React.DragEvent) => {
@@ -792,6 +837,245 @@ export function ReportGenerationSection() {
         return blob ? new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), { type: "image/jpeg" }) : file
       }),
     )
+  }
+
+  const splitAnalysisFilesIntoBatches = (files: File[]) => {
+    const batches: { files: File[]; startIndex: number }[] = []
+    let startIndex = 0
+
+    while (startIndex < files.length) {
+      const batchFiles: File[] = []
+      let batchSize = 0
+      let index = startIndex
+
+      while (index < files.length && batchFiles.length < MAX_ANALYSIS_BATCH_FILES) {
+        const file = files[index]
+        if (file.size > MAX_BATCH_SIZE) {
+          throw new Error(`Снимок «${file.name}» слишком велик для AI-проверки даже после сжатия.`)
+        }
+        if (batchFiles.length > 0 && batchSize + file.size > MAX_BATCH_SIZE) break
+        batchFiles.push(file)
+        batchSize += file.size
+        index += 1
+      }
+
+      if (batchFiles.length === 0) throw new Error("Не удалось подготовить пакет изображений для AI-проверки.")
+      batches.push({ files: batchFiles, startIndex })
+      if (index >= files.length) break
+      startIndex += Math.max(1, batchFiles.length - 1)
+    }
+
+    return batches
+  }
+
+  const analyzeScreenshots = async (
+    filesToAnalyze: File[] = pendingFiles,
+    target: typeof currentUploadTarget = currentUploadTarget,
+    uploadAutomatically = false,
+  ) => {
+    const imageFiles = filesToAnalyze.filter((file) => file.type.startsWith("image/"))
+    if (imageFiles.length === 0) {
+      toast({ title: "Нет изображений", description: "Для AI-проверки добавьте скриншоты в формате изображения.", variant: "destructive" })
+      return
+    }
+
+    setIsAnalyzingScreenshots(true)
+    try {
+      const optimizedImages = await optimizeUploadFiles(imageFiles)
+      const batches = splitAnalysisFilesIntoBatches(optimizedImages)
+      const screenshotByIndex = new Map<number, ScreenshotAnalysisItem>()
+      const groupByScreenshotIndex = new Map<number, string>()
+      const groupParents = new Map<string, string>()
+      const batchSummaries: string[] = []
+      let analysisWeek: { start: string; end: string } | null = null
+      const findGroupRoot = (groupId: string): string => {
+        const parent = groupParents.get(groupId)
+        if (!parent) {
+          groupParents.set(groupId, groupId)
+          return groupId
+        }
+        if (parent === groupId) return groupId
+        const root = findGroupRoot(parent)
+        groupParents.set(groupId, root)
+        return root
+      }
+      const joinGroups = (left: string, right: string) => {
+        const leftRoot = findGroupRoot(left)
+        const rightRoot = findGroupRoot(right)
+        if (leftRoot !== rightRoot) groupParents.set(rightRoot, leftRoot)
+      }
+      setAnalysisProgress({ completed: 0, total: batches.length })
+
+      for (const [batchIndex, batch] of batches.entries()) {
+        const formData = new FormData()
+        batch.files.forEach((file) => formData.append("screenshots", file, file.name))
+
+        let response: Response | null = null
+        let result: any = {}
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
+          } catch (error) {
+            throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${error instanceof Error ? error.message : "ошибка соединения"}`)
+          }
+          result = await response.json().catch(() => ({}))
+          if (response.status !== 429 || attempt === 2) break
+          await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500))
+        }
+
+        if (!response?.ok) {
+          throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${result.error || "не удалось проверить изображения"}`)
+        }
+
+        const batchScreenshots: Omit<ScreenshotAnalysisItem, "file">[] = result.screenshots ?? []
+        if (batchScreenshots.length !== batch.files.length) {
+          throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ИИ вернул не все изображения.`)
+        }
+
+        for (const item of batchScreenshots) {
+          const index = batch.startIndex + item.index
+          const groupId = `batch-${batchIndex}-${item.groupId}`
+          const previousGroupId = groupByScreenshotIndex.get(index)
+          if (previousGroupId) joinGroups(previousGroupId, groupId)
+          groupByScreenshotIndex.set(index, groupId)
+          findGroupRoot(groupId)
+          if (!screenshotByIndex.has(index) && imageFiles[index]) {
+            screenshotByIndex.set(index, { ...item, index, groupId, file: imageFiles[index] })
+          }
+        }
+
+        if (typeof result.summary === "string") batchSummaries.push(result.summary)
+        analysisWeek ??= result.week
+        setAnalysisProgress({ completed: batchIndex + 1, total: batches.length })
+      }
+
+      if (!analysisWeek) throw new Error("Не удалось получить период отчёта из ответа ИИ.")
+
+      if (screenshotByIndex.size !== imageFiles.length) {
+        throw new Error(`Обработано изображений: ${screenshotByIndex.size} из ${imageFiles.length}. Попробуйте повторить проверку.`)
+      }
+
+      const mergedScreenshots = [...screenshotByIndex.entries()].map(([index, item]) => ({
+        ...item,
+        groupId: findGroupRoot(groupByScreenshotIndex.get(index) ?? item.groupId),
+      }))
+      const mergedGroupItems = new Map<string, ScreenshotAnalysisItem[]>()
+      for (const item of mergedScreenshots) {
+        const groupItems = mergedGroupItems.get(item.groupId) ?? []
+        groupItems.push(item)
+        mergedGroupItems.set(item.groupId, groupItems)
+      }
+      const mergedGroupSizes = new Map<string, number>()
+      const mergedShotNumbers = new Map<number, number>()
+      for (const [groupId, groupItems] of mergedGroupItems) {
+        groupItems.sort((left, right) => {
+          const leftTime = left.capturedDate && left.capturedTime ? `${left.capturedDate}T${left.capturedTime}` : null
+          const rightTime = right.capturedDate && right.capturedTime ? `${right.capturedDate}T${right.capturedTime}` : null
+          if (leftTime && rightTime) return leftTime.localeCompare(rightTime) || left.index - right.index
+          if (leftTime) return -1
+          if (rightTime) return 1
+          return left.index - right.index
+        })
+        mergedGroupSizes.set(groupId, groupItems.length)
+        groupItems.forEach((item, index) => mergedShotNumbers.set(item.index, index + 1))
+      }
+      const screenshots = mergedScreenshots
+        .map((item) => {
+          const groupSize = mergedGroupSizes.get(item.groupId) ?? 1
+          const issues = [...item.issues]
+          if (
+            item.expectedShots !== null &&
+            groupSize !== item.expectedShots &&
+            !issues.some((issue) => issue.toLowerCase().includes("кадр"))
+          ) {
+            issues.push(`В группе ${groupSize} скриншот(а), ожидается ${item.expectedShots}`)
+          }
+          return { ...item, shotNumber: mergedShotNumbers.get(item.index) ?? item.shotNumber, issues }
+        })
+        .sort((left, right) => {
+          const leftTime = left.capturedDate && left.capturedTime ? `${left.capturedDate}T${left.capturedTime}` : null
+          const rightTime = right.capturedDate && right.capturedTime ? `${right.capturedDate}T${right.capturedTime}` : null
+          if (leftTime && rightTime) return leftTime.localeCompare(rightTime) || left.index - right.index
+          if (leftTime) return -1
+          if (rightTime) return 1
+          return left.index - right.index
+        })
+      const groupsById = new Map<string, ScreenshotAnalysisGroup>()
+      for (const screenshot of screenshots) {
+        const group = groupsById.get(screenshot.groupId) ?? {
+          id: screenshot.groupId,
+          activityTitle: screenshot.activityTitle,
+          activityType: screenshot.activityType,
+          screenshots: [],
+          expectedShots: screenshot.expectedShots,
+        }
+        group.screenshots.push(screenshot)
+        groupsById.set(group.id, group)
+      }
+      const groups = [...groupsById.values()].sort((left, right) => {
+        const leftDate = left.screenshots[0]?.capturedDate ?? "9999-99-99"
+        const rightDate = right.screenshots[0]?.capturedDate ?? "9999-99-99"
+        const leftTime = left.screenshots[0]?.capturedTime ?? "99:99"
+        const rightTime = right.screenshots[0]?.capturedTime ?? "99:99"
+        return `${leftDate}T${leftTime}`.localeCompare(`${rightDate}T${rightTime}`)
+      })
+      const orderedFiles = screenshots.map((item) => item.file)
+      const otherFiles = filesToAnalyze.filter((file) => !file.type.startsWith("image/"))
+      setPendingFiles([...orderedFiles, ...otherFiles])
+      setScreenshotAnalysis({ summary: batchSummaries.join("\n\n"), week: analysisWeek, screenshots, groups })
+      if (uploadAutomatically && target === "weekly") {
+        await uploadScreenshotGroups(groups, target)
+      }
+    } catch (error) {
+      if (uploadAutomatically) setShowTitleDialog(true)
+      toast({
+        title: "Не удалось проверить скриншоты",
+        description: error instanceof Error ? error.message : "Попробуйте отправить меньше изображений.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsAnalyzingScreenshots(false)
+      setAnalysisProgress(null)
+    }
+  }
+
+  const selectScreenshotGroup = (group: ScreenshotAnalysisGroup) => {
+    setPendingFiles(group.screenshots.map((item) => item.file))
+    if (currentUploadTarget !== "pto" && currentUploadTarget !== "cdud" && currentUploadTarget !== "leader-pto" && currentUploadTarget !== "leader-cdud") {
+      setEntryTitle(group.activityTitle)
+      setActivityType(group.activityType)
+    }
+  }
+
+  const uploadScreenshotGroups = async (groups: ScreenshotAnalysisGroup[], target: typeof currentUploadTarget) => {
+    setIsUploadingAnalyzedGroups(true)
+    let uploadedGroups = 0
+    for (const group of groups) {
+      const uploaded = await addEntry(group.screenshots.map((item) => item.file), target, {
+        title: group.activityTitle,
+        activityType: group.activityType,
+        keepDialogOpen: true,
+        silent: true,
+      })
+      if (uploaded) uploadedGroups += 1
+    }
+    setIsUploadingAnalyzedGroups(false)
+    setShowTitleDialog(false)
+    setPendingFiles([])
+    setEntryTitle("")
+    setActivityType("")
+    setCustomActivityType("")
+    setScreenshotAnalysis(null)
+    toast({
+      title: uploadedGroups === groups.length ? "Группы загружены" : "Загрузка завершена частично",
+      description: `Загружено групп: ${uploadedGroups} из ${groups.length}.`,
+      variant: uploadedGroups === groups.length ? "default" : "destructive",
+    })
+  }
+
+  const uploadAllScreenshotGroups = async () => {
+    if (!screenshotAnalysis || currentUploadTarget !== "weekly") return
+    await uploadScreenshotGroups(screenshotAnalysis.groups, "weekly")
   }
 
   const splitFilesIntoBatches = (files: File[]): File[][] => {
@@ -864,15 +1148,19 @@ export function ReportGenerationSection() {
     }
   }
 
-  const addEntry = (files: File[], target: typeof currentUploadTarget = currentUploadTarget) => {
-    const finalActivityType =
-      target === "pto" || target === "cdud"
-        ? entryTitle.trim()
+  const addEntry = async (
+    files: File[],
+    target: typeof currentUploadTarget = currentUploadTarget,
+    overrides?: { title?: string; activityType?: string; keepDialogOpen?: boolean; silent?: boolean },
+  ): Promise<boolean> => {
+    const finalTitle = (overrides?.title ?? entryTitle).trim()
+    const finalActivityType = overrides?.activityType ?? (
+      target === "pto" || target === "cdud" || target === "leader-pto" || target === "leader-cdud"
+        ? finalTitle
         : activityType === "Другое" && customActivityType.trim()
           ? customActivityType.trim()
           : activityType
-
-    const finalTitle = entryTitle.trim()
+    )
 
     if (!finalTitle) {
       toast({
@@ -880,28 +1168,28 @@ export function ReportGenerationSection() {
         description: "Пожалуйста, укажите название работы или выбранное требование",
         variant: "destructive",
       })
-      return
+      return false
     }
 
-    if ((target === "pto" || target === "cdud") && entryTitle) {
-      const requiredScreenshots = getRequiredEvidenceCount(entryTitle)
+    if ((target === "pto" || target === "cdud" || target === "leader-pto" || target === "leader-cdud") && finalTitle) {
+      const requiredScreenshots = getRequiredEvidenceCount(finalTitle)
       if (files.length !== requiredScreenshots) {
         toast({
           title: "Неверное количество скриншотов",
-          description: `Для требования «${entryTitle}» нужно загрузить ровно ${requiredScreenshots}. Сейчас выбрано: ${files.length}.`,
+          description: `Для требования «${finalTitle}» нужно загрузить ровно ${requiredScreenshots}. Сейчас выбрано: ${files.length}.`,
           variant: "destructive",
         })
-        return
+        return false
       }
     }
 
-    if (!finalActivityType && !(target === "pto" || target === "cdud")) {
+    if (!finalActivityType && !(target === "pto" || target === "cdud" || target === "leader-pto" || target === "leader-cdud")) {
       toast({
         title: "Ошибка",
         description: "Пожалуйста, укажите тип активности",
         variant: "destructive",
       })
-      return
+      return false
     }
 
     if (reportType === "warning" && target === "warning") {
@@ -920,7 +1208,7 @@ export function ReportGenerationSection() {
               description: `Максимальное количество "${finalActivityType}" в неделю: ${pointValue.maxPerWeek}`,
               variant: "destructive",
             })
-            return
+            return false
           }
         }
       }
@@ -929,9 +1217,9 @@ export function ReportGenerationSection() {
 
 
     setUploadingFileIndexes(new Set(files.map((_, index) => index)))
-    uploadToDrive(files, target, finalTitle, finalActivityType)
-      .then((folderUrls) => {
-        const newEntry: WorkEntry = {
+    try {
+      const folderUrls = await uploadToDrive(files, target, finalTitle, finalActivityType)
+      const newEntry: WorkEntry = {
           id: `${Date.now()}`,
           title: finalTitle,
           activityType: finalActivityType,
@@ -997,7 +1285,7 @@ export function ReportGenerationSection() {
               lectures: [
                 ...prev.lectures,
                 ...folderUrls.map((url, index) => ({
-                  name: folderUrls.length > 1 ? `${entryTitle} (часть ${index + 1})` : entryTitle,
+                  name: folderUrls.length > 1 ? `${finalTitle} (часть ${index + 1})` : finalTitle,
                   link: url,
                 })),
               ],
@@ -1018,27 +1306,32 @@ export function ReportGenerationSection() {
         }
 
         const batchMessage = folderUrls.length > 1 ? ` в ${folderUrls.length} альбома(ов)` : ""
-        toast({
-          title: "Успешно",
-          description: `Загружено ${files.length} файл(ов)${batchMessage}`,
-        })
+        if (!overrides?.silent) {
+          toast({
+            title: "Успешно",
+            description: `Загружено ${files.length} файл(ов)${batchMessage}`,
+          })
+        }
 
-        setShowTitleDialog(false)
-        setPendingFiles([])
-        setEntryTitle("")
-        setActivityType("")
-        setCustomActivityType("")
-        setNickname("")
+        if (!overrides?.keepDialogOpen) {
+          setShowTitleDialog(false)
+          setPendingFiles([])
+          setEntryTitle("")
+          setActivityType("")
+          setCustomActivityType("")
+          setNickname("")
+        }
+      return true
+    } catch (error) {
+      console.error("[v0] Upload error", error)
+      const errorMessage = error instanceof Error ? error.message : "Не удалось загрузить файлы"
+      toast({
+        title: "Ошибка",
+        description: errorMessage,
+        variant: "destructive",
       })
-      .catch((error) => {
-        console.error("[v0] Upload error", error)
-        const errorMessage = error instanceof Error ? error.message : "Не удалось загрузить файлы"
-        toast({
-          title: "Ошибка",
-          description: errorMessage,
-          variant: "destructive",
-        })
-      })
+      return false
+    }
   }
 
   const removeEntry = (entryId: string, target: typeof currentUploadTarget = "weekly") => {
@@ -3712,14 +4005,32 @@ export function ReportGenerationSection() {
           </DialogHeader>
           <div className="flex flex-col gap-4">
             <div className="flex flex-col rounded-xl border border-dashed border-white/15 bg-black/10 p-3">
-              <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-medium">Предпросмотр скриншотов</p>
                   <p className="text-xs text-muted-foreground">Выбрано: {pendingFiles.length}</p>
                 </div>
-                <Button type="button" variant="outline" size="sm" onClick={() => document.getElementById("previewFileInput")?.click()}>
-                  <Upload className="mr-2 h-4 w-4" /> Добавить
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => document.getElementById("previewFileInput")?.click()}>
+                    <Upload data-icon="inline-start" /> Добавить
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => analyzeScreenshots()}
+                    disabled={isAnalyzingScreenshots || isUploading || isUploadingAnalyzedGroups || pendingFiles.every((file) => !file.type.startsWith("image/"))}
+                  >
+                    {isAnalyzingScreenshots ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <Sparkles data-icon="inline-start" />}
+                    <span aria-live="polite">
+                      {isAnalyzingScreenshots
+                        ? analysisProgress
+                          ? `Проверяю пакет ${analysisProgress.completed}/${analysisProgress.total}…`
+                          : "Подготавливаю снимки…"
+                        : "Проверить скриншоты"}
+                    </span>
+                  </Button>
+                </div>
                 <input
                   id="previewFileInput"
                   type="file"
@@ -3727,7 +4038,10 @@ export function ReportGenerationSection() {
                   accept="image/*,application/pdf"
                   className="hidden"
                   onChange={(e) => {
-                    if (e.target.files?.length) setPendingFiles((current) => [...current, ...Array.from(e.target.files ?? [])])
+                    if (e.target.files?.length) {
+                      setScreenshotAnalysis(null)
+                      setPendingFiles((current) => [...current, ...Array.from(e.target.files ?? [])])
+                    }
                     e.target.value = ""
                   }}
                 />
@@ -3763,7 +4077,61 @@ export function ReportGenerationSection() {
                 })}
               </div>
             </div>
-            {currentUploadTarget === "pto" || currentUploadTarget === "cdud" ? (
+            {screenshotAnalysis && (
+              <section aria-label="Результаты проверки скриншотов" className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-3">
+                <div>
+                  <p className="text-sm font-semibold">AI-проверка и сортировка</p>
+                  <p className="text-xs text-muted-foreground">{screenshotAnalysis.summary} Неделя по Москве: {screenshotAnalysis.week.start} — {screenshotAnalysis.week.end}.</p>
+                </div>
+                <div className="space-y-2">
+                  {screenshotAnalysis.groups.map((group) => {
+                    const hasCountMismatch = group.expectedShots !== null && group.expectedShots !== group.screenshots.length
+                    return (
+                      <article key={group.id} className="rounded-lg border bg-background/70 p-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-medium">{group.activityTitle}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {group.activityType} · {group.screenshots.length} скринш. {group.expectedShots ? `из ${group.expectedShots} ожидаемых` : ""}
+                              {hasCountMismatch ? " · количество не совпадает с ожидаемым" : ""}
+                            </p>
+                          </div>
+                          <Button type="button" size="sm" variant="outline" onClick={() => selectScreenshotGroup(group)}>
+                            Выбрать группу
+                          </Button>
+                        </div>
+                        <ul className="mt-2 space-y-1">
+                          {group.screenshots.map((item) => (
+                            <li key={`${group.id}-${item.index}`} className="text-xs text-muted-foreground">
+                              Кадр {item.shotNumber} · {item.capturedDate ?? "дата не распознана"} {item.capturedTime ?? "время не распознано"} ·
+                              {item.hudTimeVisible ? " HUD виден" : " нет времени на HUD"} ·
+                              {item.serverSignatureVisible ? " подпись сервера видна" : " нет подписи сервера"} ·
+                              {item.requiredChatPhraseVisible ? " фраза в чате найдена" : " фраза в чате не подтверждена"}
+                              {item.isCurrentWeek === false ? " · вне текущей недели" : item.isCurrentWeek === null ? " · неделя не подтверждена" : ""}
+                              {item.chatExcerpt ? ` · «${item.chatExcerpt}»` : ""}
+                              {item.issues.length > 0 ? ` · ${item.issues.join("; ")}` : ""}
+                            </li>
+                          ))}
+                        </ul>
+                      </article>
+                    )
+                  })}
+                </div>
+                {currentUploadTarget === "weekly" && screenshotAnalysis.groups.length > 0 && (
+                  <Button
+                    type="button"
+                    onClick={uploadAllScreenshotGroups}
+                    disabled={isUploading || isUploadingAnalyzedGroups || isAnalyzingScreenshots}
+                    className="w-full text-white"
+                    style={{ backgroundColor: getTieColor() }}
+                  >
+                    {isUploadingAnalyzedGroups ? "Загружаю группы…" : `Разложить и загрузить все группы (${screenshotAnalysis.groups.length})`}
+                  </Button>
+                )}
+                <p className="text-xs text-muted-foreground">ИИ-проверка может ошибаться. Сверьте предложенные группы и замечания перед сохранением.</p>
+              </section>
+            )}
+            {currentUploadTarget === "weekly" ? null : currentUploadTarget === "pto" || currentUploadTarget === "cdud" ? (
               <div className="space-y-2">
                 <Label className={theme.mode === "dark" ? "text-white" : "text-gray-900"}>
                   Выполненное требование *
@@ -3875,11 +4243,11 @@ export function ReportGenerationSection() {
             </Button>
             <Button
               onClick={handleConfirmUpload}
-              disabled={isUploading || !entryTitle}
+              disabled={isUploading || isAnalyzingScreenshots || isUploadingAnalyzedGroups || !entryTitle}
               className="text-white"
               style={{ backgroundColor: getTieColor() }}
             >
-              {isUploading ? "Загрузка..." : "Загрузить"}
+              {isUploading ? "Загрузка..." : currentUploadTarget === "weekly" ? "Загрузить выбранное" : "Загрузить"}
             </Button>
           </DialogFooter>
         </DialogContent>
