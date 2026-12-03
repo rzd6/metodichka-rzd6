@@ -548,6 +548,7 @@ export function ReportGenerationSection() {
   const [previewUrls, setPreviewUrls] = useState<string[]>([])
   const [screenshotAnalysis, setScreenshotAnalysis] = useState<ScreenshotAnalysis | null>(null)
   const [isAnalyzingScreenshots, setIsAnalyzingScreenshots] = useState(false)
+  const [analysisProgress, setAnalysisProgress] = useState<{ completed: number; total: number } | null>(null)
   const [isUploadingAnalyzedGroups, setIsUploadingAnalyzedGroups] = useState(false)
   const [entryTitle, setEntryTitle] = useState("")
   const [activityType, setActivityType] = useState("")
@@ -569,6 +570,7 @@ export function ReportGenerationSection() {
 
   const MAX_FILE_SIZE = 15 * 1024 * 1024
   const MAX_BATCH_SIZE = 3.5 * 1024 * 1024 // Leave room for multipart/form-data overhead on hosted runtimes
+  const MAX_ANALYSIS_BATCH_FILES = 3
 
   // Helper function to load data from localStorage for specific report types
   const loadReportData = (key: string, setter: React.Dispatch<React.SetStateAction<any>>, preservePosition = false) => {
@@ -837,6 +839,35 @@ export function ReportGenerationSection() {
     )
   }
 
+  const splitAnalysisFilesIntoBatches = (files: File[]) => {
+    const batches: { files: File[]; startIndex: number }[] = []
+    let startIndex = 0
+
+    while (startIndex < files.length) {
+      const batchFiles: File[] = []
+      let batchSize = 0
+      let index = startIndex
+
+      while (index < files.length && batchFiles.length < MAX_ANALYSIS_BATCH_FILES) {
+        const file = files[index]
+        if (file.size > MAX_BATCH_SIZE) {
+          throw new Error(`Снимок «${file.name}» слишком велик для AI-проверки даже после сжатия.`)
+        }
+        if (batchFiles.length > 0 && batchSize + file.size > MAX_BATCH_SIZE) break
+        batchFiles.push(file)
+        batchSize += file.size
+        index += 1
+      }
+
+      if (batchFiles.length === 0) throw new Error("Не удалось подготовить пакет изображений для AI-проверки.")
+      batches.push({ files: batchFiles, startIndex })
+      if (index >= files.length) break
+      startIndex += Math.max(1, batchFiles.length - 1)
+    }
+
+    return batches
+  }
+
   const analyzeScreenshots = async (
     filesToAnalyze: File[] = pendingFiles,
     target: typeof currentUploadTarget = currentUploadTarget,
@@ -851,16 +882,124 @@ export function ReportGenerationSection() {
     setIsAnalyzingScreenshots(true)
     try {
       const optimizedImages = await optimizeUploadFiles(imageFiles)
-      const formData = new FormData()
-      optimizedImages.forEach((file) => formData.append("screenshots", file, file.name))
-      const response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
-      const result = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(result.error || "Не удалось проверить скриншоты")
+      const batches = splitAnalysisFilesIntoBatches(optimizedImages)
+      const screenshotByIndex = new Map<number, ScreenshotAnalysisItem>()
+      const groupByScreenshotIndex = new Map<number, string>()
+      const groupParents = new Map<string, string>()
+      const batchSummaries: string[] = []
+      let analysisWeek: { start: string; end: string } | null = null
+      const findGroupRoot = (groupId: string): string => {
+        const parent = groupParents.get(groupId)
+        if (!parent) {
+          groupParents.set(groupId, groupId)
+          return groupId
+        }
+        if (parent === groupId) return groupId
+        const root = findGroupRoot(parent)
+        groupParents.set(groupId, root)
+        return root
+      }
+      const joinGroups = (left: string, right: string) => {
+        const leftRoot = findGroupRoot(left)
+        const rightRoot = findGroupRoot(right)
+        if (leftRoot !== rightRoot) groupParents.set(rightRoot, leftRoot)
+      }
+      setAnalysisProgress({ completed: 0, total: batches.length })
 
-      const screenshots: ScreenshotAnalysisItem[] = result.screenshots.map((item: Omit<ScreenshotAnalysisItem, "file">) => ({
+      for (const [batchIndex, batch] of batches.entries()) {
+        const formData = new FormData()
+        batch.files.forEach((file) => formData.append("screenshots", file, file.name))
+
+        let response: Response | null = null
+        let result: any = {}
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
+          } catch (error) {
+            throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${error instanceof Error ? error.message : "ошибка соединения"}`)
+          }
+          result = await response.json().catch(() => ({}))
+          if (response.status !== 429 || attempt === 2) break
+          await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500))
+        }
+
+        if (!response?.ok) {
+          throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${result.error || "не удалось проверить изображения"}`)
+        }
+
+        const batchScreenshots: Omit<ScreenshotAnalysisItem, "file">[] = result.screenshots ?? []
+        if (batchScreenshots.length !== batch.files.length) {
+          throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ИИ вернул не все изображения.`)
+        }
+
+        for (const item of batchScreenshots) {
+          const index = batch.startIndex + item.index
+          const groupId = `batch-${batchIndex}-${item.groupId}`
+          const previousGroupId = groupByScreenshotIndex.get(index)
+          if (previousGroupId) joinGroups(previousGroupId, groupId)
+          groupByScreenshotIndex.set(index, groupId)
+          findGroupRoot(groupId)
+          if (!screenshotByIndex.has(index) && imageFiles[index]) {
+            screenshotByIndex.set(index, { ...item, index, groupId, file: imageFiles[index] })
+          }
+        }
+
+        if (typeof result.summary === "string") batchSummaries.push(result.summary)
+        analysisWeek ??= result.week
+        setAnalysisProgress({ completed: batchIndex + 1, total: batches.length })
+      }
+
+      if (!analysisWeek) throw new Error("Не удалось получить период отчёта из ответа ИИ.")
+
+      if (screenshotByIndex.size !== imageFiles.length) {
+        throw new Error(`Обработано изображений: ${screenshotByIndex.size} из ${imageFiles.length}. Попробуйте повторить проверку.`)
+      }
+
+      const mergedScreenshots = [...screenshotByIndex.entries()].map(([index, item]) => ({
         ...item,
-        file: imageFiles[item.index],
-      })).filter((item: ScreenshotAnalysisItem) => item.file)
+        groupId: findGroupRoot(groupByScreenshotIndex.get(index) ?? item.groupId),
+      }))
+      const mergedGroupItems = new Map<string, ScreenshotAnalysisItem[]>()
+      for (const item of mergedScreenshots) {
+        const groupItems = mergedGroupItems.get(item.groupId) ?? []
+        groupItems.push(item)
+        mergedGroupItems.set(item.groupId, groupItems)
+      }
+      const mergedGroupSizes = new Map<string, number>()
+      const mergedShotNumbers = new Map<number, number>()
+      for (const [groupId, groupItems] of mergedGroupItems) {
+        groupItems.sort((left, right) => {
+          const leftTime = left.capturedDate && left.capturedTime ? `${left.capturedDate}T${left.capturedTime}` : null
+          const rightTime = right.capturedDate && right.capturedTime ? `${right.capturedDate}T${right.capturedTime}` : null
+          if (leftTime && rightTime) return leftTime.localeCompare(rightTime) || left.index - right.index
+          if (leftTime) return -1
+          if (rightTime) return 1
+          return left.index - right.index
+        })
+        mergedGroupSizes.set(groupId, groupItems.length)
+        groupItems.forEach((item, index) => mergedShotNumbers.set(item.index, index + 1))
+      }
+      const screenshots = mergedScreenshots
+        .map((item) => {
+          const groupSize = mergedGroupSizes.get(item.groupId) ?? 1
+          const issues = [...item.issues]
+          if (
+            item.expectedShots !== null &&
+            groupSize !== item.expectedShots &&
+            !issues.some((issue) => issue.toLowerCase().includes("кадр"))
+          ) {
+            issues.push(`В группе ${groupSize} скриншот(а), ожидается ${item.expectedShots}`)
+          }
+          return { ...item, shotNumber: mergedShotNumbers.get(item.index) ?? item.shotNumber, issues }
+        })
+        .sort((left, right) => {
+          const leftTime = left.capturedDate && left.capturedTime ? `${left.capturedDate}T${left.capturedTime}` : null
+          const rightTime = right.capturedDate && right.capturedTime ? `${right.capturedDate}T${right.capturedTime}` : null
+          if (leftTime && rightTime) return leftTime.localeCompare(rightTime) || left.index - right.index
+          if (leftTime) return -1
+          if (rightTime) return 1
+          return left.index - right.index
+        })
       const groupsById = new Map<string, ScreenshotAnalysisGroup>()
       for (const screenshot of screenshots) {
         const group = groupsById.get(screenshot.groupId) ?? {
@@ -883,7 +1022,7 @@ export function ReportGenerationSection() {
       const orderedFiles = screenshots.map((item) => item.file)
       const otherFiles = filesToAnalyze.filter((file) => !file.type.startsWith("image/"))
       setPendingFiles([...orderedFiles, ...otherFiles])
-      setScreenshotAnalysis({ summary: result.summary, week: result.week, screenshots, groups })
+      setScreenshotAnalysis({ summary: batchSummaries.join("\n\n"), week: analysisWeek, screenshots, groups })
       if (uploadAutomatically && target === "weekly") {
         await uploadScreenshotGroups(groups, target)
       }
@@ -896,6 +1035,7 @@ export function ReportGenerationSection() {
       })
     } finally {
       setIsAnalyzingScreenshots(false)
+      setAnalysisProgress(null)
     }
   }
 
@@ -3882,7 +4022,13 @@ export function ReportGenerationSection() {
                     disabled={isAnalyzingScreenshots || isUploading || isUploadingAnalyzedGroups || pendingFiles.every((file) => !file.type.startsWith("image/"))}
                   >
                     {isAnalyzingScreenshots ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <Sparkles data-icon="inline-start" />}
-                    {isAnalyzingScreenshots ? "Проверяю…" : "Проверить скриншоты"}
+                    <span aria-live="polite">
+                      {isAnalyzingScreenshots
+                        ? analysisProgress
+                          ? `Проверяю пакет ${analysisProgress.completed}/${analysisProgress.total}…`
+                          : "Подготавливаю снимки…"
+                        : "Проверить скриншоты"}
+                    </span>
                   </Button>
                 </div>
                 <input
