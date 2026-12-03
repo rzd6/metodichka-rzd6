@@ -137,7 +137,7 @@ export async function POST(request: NextRequest) {
     ].join("\n\n")
 
     const result = await generateText({
-      model: groq("meta-llama/llama-4-scout-17b-16e-instruct"),
+      model: groq("qwen/qwen3.8-27b"),
       output: Output.object({ schema: analysisSchema }),
       messages: [{
         role: "user",
@@ -208,9 +208,19 @@ export async function POST(request: NextRequest) {
       )
     }
     if (providerStatus === 401 || providerStatus === 403) {
-      return NextResponse.json({ error: "Groq отклонил запрос. Проверьте доступность модели и настройки GROQ_API_KEY." }, { status: 503 })
+      return NextResponse.json({ error: "Groq отклонил запрос. Проверьте настройки GROQ_API_KEY и доступ ключа к модели." }, { status: 503 })
+    }
+    if (providerStatus === 404) {
+      return NextResponse.json({ error: "Выбранная модель не найдена или недоступна в Groq. Проверьте список моделей аккаунта." }, { status: 503 })
+    }
+    if (providerStatus === 400) {
+      const message = error instanceof Error ? error.message.toLowerCase() : ""
+      if (message.includes("at least 32 pixels")) {
+        return NextResponse.json({ error: "Изображение слишком маленькое для анализа: минимальный размер — 32 × 32 пикселя." }, { status: 422 })
+      }
+      return NextResponse.json({ error: "Groq отклонил изображение или формат запроса. Проверьте файл и попробуйте ещё раз." }, { status: 422 })
     }
 
-    return NextResponse.json({ error: "Не удалось проверить эту партию изображений. Попробуйте позже." }, { status: 502 })
+    return NextResponse.json({ error: "Groq не смог проверить эту партию изображений. Попробуйте позже." }, { status: 502 })
   }
 }
