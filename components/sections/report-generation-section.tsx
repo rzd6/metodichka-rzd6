@@ -904,46 +904,57 @@ export function ReportGenerationSection() {
       }
       setAnalysisProgress({ completed: 0, total: batches.length })
 
-      for (const [batchIndex, batch] of batches.entries()) {
-        const formData = new FormData()
-        batch.files.forEach((file) => formData.append("screenshots", file, file.name))
+      let completedBatches = 0
+      for (let batchOffset = 0; batchOffset < batches.length; batchOffset += 2) {
+        const batchResults = await Promise.all(
+          batches.slice(batchOffset, batchOffset + 2).map(async (batch, relativeIndex) => {
+            const batchIndex = batchOffset + relativeIndex
+            const formData = new FormData()
+            batch.files.forEach((file) => formData.append("screenshots", file, file.name))
 
-        let response: Response | null = null
-        let result: any = {}
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          try {
-            response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
-          } catch (error) {
-            throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${error instanceof Error ? error.message : "ошибка соединения"}`)
+            let response: Response | null = null
+            let result: any = {}
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              try {
+                response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
+              } catch (error) {
+                throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${error instanceof Error ? error.message : "ошибка соединения"}`)
+              }
+              result = await response.json().catch(() => ({}))
+              if (response.status !== 429 || attempt === 2) break
+              await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500))
+            }
+
+            if (!response?.ok) {
+              throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${result.error || "не удалось проверить изображения"}`)
+            }
+
+            const batchScreenshots: Omit<ScreenshotAnalysisItem, "file">[] = result.screenshots ?? []
+            if (batchScreenshots.length !== batch.files.length) {
+              throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ИИ вернул не все изображения.`)
+            }
+
+            completedBatches += 1
+            setAnalysisProgress({ completed: completedBatches, total: batches.length })
+            return { batch, batchIndex, batchScreenshots, result }
+          }),
+        )
+
+        for (const { batch, batchIndex, batchScreenshots, result } of batchResults) {
+          for (const item of batchScreenshots) {
+            const index = batch.startIndex + item.index
+            const groupId = `batch-${batchIndex}-${item.groupId}`
+            const previousGroupId = groupByScreenshotIndex.get(index)
+            if (previousGroupId) joinGroups(previousGroupId, groupId)
+            groupByScreenshotIndex.set(index, groupId)
+            findGroupRoot(groupId)
+            if (!screenshotByIndex.has(index) && imageFiles[index]) {
+              screenshotByIndex.set(index, { ...item, index, groupId, file: imageFiles[index] })
+            }
           }
-          result = await response.json().catch(() => ({}))
-          if (response.status !== 429 || attempt === 2) break
-          await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500))
-        }
 
-        if (!response?.ok) {
-          throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${result.error || "не удалось проверить изображения"}`)
+          analysisWeek ??= result.week
         }
-
-        const batchScreenshots: Omit<ScreenshotAnalysisItem, "file">[] = result.screenshots ?? []
-        if (batchScreenshots.length !== batch.files.length) {
-          throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ИИ вернул не все изображения.`)
-        }
-
-        for (const item of batchScreenshots) {
-          const index = batch.startIndex + item.index
-          const groupId = `batch-${batchIndex}-${item.groupId}`
-          const previousGroupId = groupByScreenshotIndex.get(index)
-          if (previousGroupId) joinGroups(previousGroupId, groupId)
-          groupByScreenshotIndex.set(index, groupId)
-          findGroupRoot(groupId)
-          if (!screenshotByIndex.has(index) && imageFiles[index]) {
-            screenshotByIndex.set(index, { ...item, index, groupId, file: imageFiles[index] })
-          }
-        }
-
-        analysisWeek ??= result.week
-        setAnalysisProgress({ completed: batchIndex + 1, total: batches.length })
       }
 
       if (!analysisWeek) throw new Error("Не удалось получить период отчёта из ответа ИИ.")
@@ -964,6 +975,7 @@ export function ReportGenerationSection() {
       }
       const mergedGroupSizes = new Map<string, number>()
       const mergedShotNumbers = new Map<number, number>()
+      const activityTitlesByGroup = new Map<string, string>()
       for (const [groupId, groupItems] of mergedGroupItems) {
         groupItems.sort((left, right) => {
           const leftTime = left.capturedDate && left.capturedTime ? `${left.capturedDate}T${left.capturedTime}` : null
@@ -973,6 +985,17 @@ export function ReportGenerationSection() {
           if (rightTime) return 1
           return left.index - right.index
         })
+        const titleCounts = new Map<string, number>()
+        for (const item of groupItems) {
+          const quotedLectureTitle = item.activityType.toLowerCase().startsWith("лекц")
+            ? item.chatExcerpt?.match(/лекци[а-яё]*[^«“„"]{0,50}[«“„"]([^»”"]{2,100})[»”"]/iu)?.[1]?.trim()
+            : null
+          const title = quotedLectureTitle || item.activityTitle.trim()
+          if (!title || /^название лекции не найдено$/i.test(title)) continue
+          titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1)
+        }
+        const bestTitle = [...titleCounts.entries()].sort((left, right) => right[1] - left[1])[0]?.[0]
+        activityTitlesByGroup.set(groupId, bestTitle ?? groupItems[0]?.activityTitle ?? "Название лекции не найдено")
         mergedGroupSizes.set(groupId, groupItems.length)
         groupItems.forEach((item, index) => mergedShotNumbers.set(item.index, index + 1))
       }
@@ -1001,7 +1024,7 @@ export function ReportGenerationSection() {
       for (const screenshot of screenshots) {
         const group = groupsById.get(screenshot.groupId) ?? {
           id: screenshot.groupId,
-          activityTitle: screenshot.activityTitle,
+          activityTitle: activityTitlesByGroup.get(screenshot.groupId) ?? screenshot.activityTitle,
           activityType: screenshot.activityType,
           screenshots: [],
           expectedShots: screenshot.expectedShots,
@@ -3066,7 +3089,7 @@ export function ReportGenerationSection() {
 
                 <div className="space-y-2">
                   <p className="text-lg font-medium">
-                    {isDragging ? "Отпустите файлы для загрузки" : "Перетащите скриншоты сюда"}
+                    {isDragging ? "Отпустите файлы для загрузки" : "Перетащ��те скриншоты сюда"}
                   </p>
                   <p className="text-sm text-muted-foreground">или</p>
                   <Button
@@ -3988,7 +4011,7 @@ export function ReportGenerationSection() {
       {/* Upload Dialog */}
       <Dialog open={showTitleDialog} onOpenChange={setShowTitleDialog}>
         <DialogContent
-          className={`w-[min(92vw,36rem)] max-h-[min(88dvh,52rem)] overflow-hidden ${theme.mode === "dark" ? "bg-[#0f1419] border-white/10" : "bg-white border-gray-200"}`}
+          className={`w-[min(92vw,36rem)] max-h-[min(88dvh,52rem)] overflow-y-auto overscroll-contain ${theme.mode === "dark" ? "bg-[#0f1419] border-white/10" : "bg-white border-gray-200"}`}
         >
           <DialogHeader>
             <DialogTitle className={theme.mode === "dark" ? "text-white" : "text-gray-900"}>
