@@ -97,7 +97,6 @@ type ScreenshotAnalysisGroup = {
 }
 
 type ScreenshotAnalysis = {
-  summary: string
   week: { start: string; end: string }
   screenshots: ScreenshotAnalysisItem[]
   groups: ScreenshotAnalysisGroup[]
@@ -570,7 +569,7 @@ export function ReportGenerationSection() {
 
   const MAX_FILE_SIZE = 15 * 1024 * 1024
   const MAX_BATCH_SIZE = 3.5 * 1024 * 1024 // Leave room for multipart/form-data overhead on hosted runtimes
-  const MAX_ANALYSIS_BATCH_FILES = 3
+  const MAX_ANALYSIS_BATCH_FILES = 2
 
   // Helper function to load data from localStorage for specific report types
   const loadReportData = (key: string, setter: React.Dispatch<React.SetStateAction<any>>, preservePosition = false) => {
@@ -886,7 +885,6 @@ export function ReportGenerationSection() {
       const screenshotByIndex = new Map<number, ScreenshotAnalysisItem>()
       const groupByScreenshotIndex = new Map<number, string>()
       const groupParents = new Map<string, string>()
-      const batchSummaries: string[] = []
       let analysisWeek: { start: string; end: string } | null = null
       const findGroupRoot = (groupId: string): string => {
         const parent = groupParents.get(groupId)
@@ -944,7 +942,6 @@ export function ReportGenerationSection() {
           }
         }
 
-        if (typeof result.summary === "string") batchSummaries.push(result.summary)
         analysisWeek ??= result.week
         setAnalysisProgress({ completed: batchIndex + 1, total: batches.length })
       }
@@ -1022,7 +1019,7 @@ export function ReportGenerationSection() {
       const orderedFiles = screenshots.map((item) => item.file)
       const otherFiles = filesToAnalyze.filter((file) => !file.type.startsWith("image/"))
       setPendingFiles([...orderedFiles, ...otherFiles])
-      setScreenshotAnalysis({ summary: batchSummaries.join("\n\n"), week: analysisWeek, screenshots, groups })
+      setScreenshotAnalysis({ week: analysisWeek, screenshots, groups })
       if (uploadAutomatically && target === "weekly") {
         await uploadScreenshotGroups(groups, target)
       }
@@ -4081,7 +4078,7 @@ export function ReportGenerationSection() {
               <section aria-label="Результаты проверки скриншотов" className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-3">
                 <div>
                   <p className="text-sm font-semibold">AI-проверка и сортировка</p>
-                  <p className="text-xs text-muted-foreground">{screenshotAnalysis.summary} Неделя по Москве: {screenshotAnalysis.week.start} — {screenshotAnalysis.week.end}.</p>
+                  <p className="text-xs text-muted-foreground">Неделя по Москве: {screenshotAnalysis.week.start} — {screenshotAnalysis.week.end}.</p>
                 </div>
                 <div className="space-y-2">
                   {screenshotAnalysis.groups.map((group) => {
