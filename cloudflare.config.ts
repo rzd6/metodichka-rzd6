@@ -27,7 +27,25 @@ export default defineConfig({
       POSTGRES_USER: bindings.text("postgres"),
       GOOGLE_SHEET_ID: bindings.text("1hJNbc8TuU9Plrv8_1Ho5xq8RpXkZ4peFC8_pREO__So"),
       GOOGLE_CLIENT_ID: bindings.text("549758084455-893qcp96f6q0vqkrb9k00o93cftn6kga.apps.googleusercontent.com"),
-
+      NEON_PGHOST=ep-icy-flower-bbhvwnti-pooler.c-15.us-east-1.aws.neon.tech
+      NEON_PGDATABASE=neondb
+      NEON_DATABASE_URL_UNPOOLED=postgresql://neondb_owner:npg_aSBV7k6oHPgp@ep-icy-flower-bbhvwnti.c-15.us-east-1.aws.neon.tech/neondb?sslmode=require
+      NEON_DATABASE_URL=postgresql://neondb_owner:npg_aSBV7k6oHPgp@ep-icy-flower-bbhvwnti-pooler.c-15.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require
+      NEON_PROJECT_ID=little-sound-01884070
+      NEON_POSTGRES_USER=neondb_owner
+      NEON_POSTGRES_HOST=ep-icy-flower-bbhvwnti-pooler.c-15.us-east-1.aws.neon.tech
+      NEON_PGUSER=neondb_owner
+      NEON_PGPASSWORD=npg_aSBV7k6oHPgp
+      NEON_POSTGRES_PASSWORD=npg_aSBV7k6oHPgp
+      NEON_POSTGRES_PRISMA_URL=postgresql://neondb_owner:npg_aSBV7k6oHPgp@ep-icy-flower-bbhvwnti-pooler.c-15.us-east-1.aws.neon.tech/neondb?channel_binding=require&connect_timeout=15&sslmode=require
+      NEON_VITE_NEON_AUTH_URL=https://ep-icy-flower-bbhvwnti.neonauth.c-15.us-east-1.aws.neon.tech/neondb/auth
+      NEON_POSTGRES_URL_NO_SSL=postgresql://neondb_owner:npg_aSBV7k6oHPgp@ep-icy-flower-bbhvwnti-pooler.c-15.us-east-1.aws.neon.tech/neondb
+      NEON_POSTGRES_URL_NON_POOLING=postgresql://neondb_owner:npg_aSBV7k6oHPgp@ep-icy-flower-bbhvwnti.c-15.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require
+      NEON_PGHOST_UNPOOLED=ep-icy-flower-bbhvwnti.c-15.us-east-1.aws.neon.tech
+      NEON_POSTGRES_URL=postgresql://neondb_owner:npg_aSBV7k6oHPgp@ep-icy-flower-bbhvwnti-pooler.c-15.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require
+      NEON_POSTGRES_DATABASE=neondb
+      NEON_AUTH_BASE_URL=https://ep-icy-flower-bbhvwnti.neonauth.c-15.us-east-1.aws.neon.tech/neondb/auth
+      GROQ_API_KEY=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
       // Secrets — значения хранятся в дашборде, здесь только объявление
       GOOGLE_CLIENT_SECRET: bindings.secret(),
       GROQ_API_KEY: bindings.secret(),
