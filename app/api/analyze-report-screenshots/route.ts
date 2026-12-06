@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import { gateway, generateText, Output } from "ai"
+import { google } from "@ai-sdk/google"
+import { generateText, Output } from "ai"
 import { z } from "zod"
 
 export const dynamic = "force-dynamic"
@@ -140,7 +141,7 @@ export async function POST(request: NextRequest) {
     ].join("\n\n")
 
     const result = await generateText({
-      model: gateway("google/gemini-3.8-flash"),
+      model: google("gemini-4-hydrogen"),
       output: Output.object({ schema: analysisSchema }),
       messages: [{
         role: "user",
@@ -211,10 +212,10 @@ export async function POST(request: NextRequest) {
       )
     }
     if (providerStatus === 401 || providerStatus === 403) {
-      return NextResponse.json({ error: "AI Gateway отклонил запрос к Gemini. Проверьте доступ приложения к AI Gateway." }, { status: 503 })
+      return NextResponse.json({ error: "Google отклонил запрос. Проверьте GOOGLE_GENERATIVE_AI_API_KEY и доступ аккаунта к Gemini API." }, { status: 503 })
     }
     if (providerStatus === 404) {
-      return NextResponse.json({ error: "Выбранная модель Gemini не найдена или недоступна в AI Gateway." }, { status: 503 })
+      return NextResponse.json({ error: "Модель Gemini не найдена или недоступна в Google AI API." }, { status: 503 })
     }
     if (providerStatus === 400) {
       const message = error instanceof Error ? error.message.toLowerCase() : ""
