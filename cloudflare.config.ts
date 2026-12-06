@@ -30,6 +30,7 @@ export default defineConfig({
 
       // Secrets — значения хранятся в дашборде, здесь только объявление
       GOOGLE_CLIENT_SECRET: bindings.secret(),
+      GROQ_API_KEY: bindings.secret(),
       GOOGLE_REFRESH_TOKEN: bindings.secret(),
       GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: bindings.secret(),
       GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY_2: bindings.secret(),
