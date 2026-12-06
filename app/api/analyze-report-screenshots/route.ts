@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { groq } from "@ai-sdk/groq"
-import { generateText, Output } from "ai"
+import { gateway, generateText, Output } from "ai"
 import { z } from "zod"
 
 export const dynamic = "force-dynamic"
@@ -141,7 +140,7 @@ export async function POST(request: NextRequest) {
     ].join("\n\n")
 
     const result = await generateText({
-      model: groq("qwen/qwen3.8-27b"),
+      model: gateway("google/gemini-3.8-flash"),
       output: Output.object({ schema: analysisSchema }),
       messages: [{
         role: "user",
@@ -207,24 +206,24 @@ export async function POST(request: NextRequest) {
 
     if (providerStatus === 429) {
       return NextResponse.json(
-        { error: "Groq временно ограничил частоту запросов. Повторяю автоматически; если лимит сохранится, попробуйте позже." },
+        { error: "Gemini временно ограничил частоту запросов. Повторяю автоматически; если лимит сохранится, попробуйте позже." },
         { status: 429 },
       )
     }
     if (providerStatus === 401 || providerStatus === 403) {
-      return NextResponse.json({ error: "Groq отклонил запрос. Проверьте настройки GROQ_API_KEY и доступ ключа к модели." }, { status: 503 })
+      return NextResponse.json({ error: "AI Gateway отклонил запрос к Gemini. Проверьте доступ приложения к AI Gateway." }, { status: 503 })
     }
     if (providerStatus === 404) {
-      return NextResponse.json({ error: "Выбранная модель не найдена или недоступна в Groq. Проверьте список моделей аккаунта." }, { status: 503 })
+      return NextResponse.json({ error: "Выбранная модель Gemini не найдена или недоступна в AI Gateway." }, { status: 503 })
     }
     if (providerStatus === 400) {
       const message = error instanceof Error ? error.message.toLowerCase() : ""
       if (message.includes("at least 32 pixels")) {
         return NextResponse.json({ error: "Изображение слишком маленькое для анализа: минимальный размер — 32 × 32 пикселя." }, { status: 422 })
       }
-      return NextResponse.json({ error: "Groq отклонил изображение или формат запроса. Проверьте файл и попробуйте ещё раз." }, { status: 422 })
+      return NextResponse.json({ error: "Gemini отклонил изображение или формат запроса. Проверьте файл и попробуйте ещё раз." }, { status: 422 })
     }
 
-    return NextResponse.json({ error: "Groq не смог проверить эту партию изображений. Попробуйте позже." }, { status: 502 })
+    return NextResponse.json({ error: "Gemini не смог проверить эту партию изображений. Попробуйте позже." }, { status: 502 })
   }
 }
