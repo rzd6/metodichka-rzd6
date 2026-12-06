@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 
 type ReviewFinding = {
   severity: "critical" | "warning" | "note"
@@ -68,7 +69,10 @@ export function RpBioCheckSection() {
   const reviews = useMemo(() => data?.reviews ?? [], [data])
   const [selectedId, setSelectedId] = useState("")
   const selected = reviews.find((review) => review.id === selectedId) ?? reviews[0]
+  const [inputMode, setInputMode] = useState<"link" | "text">("link")
   const [topicUrl, setTopicUrl] = useState("")
+  const [bioTitle, setBioTitle] = useState("")
+  const [bioText, setBioText] = useState("")
   const [formError, setFormError] = useState("")
   const [isRzd, setIsRzd] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -93,18 +97,23 @@ export function RpBioCheckSection() {
 
   async function runCheck(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!reviewerId || !topicUrl.trim()) return
+    if (!reviewerId || (inputMode === "link" ? !topicUrl.trim() : bioText.trim().length < 100)) return
     setBusy(true)
     setFormError("")
     try {
+      const payload = inputMode === "link"
+        ? { reviewerId, topicUrl: topicUrl.trim(), isRzd }
+        : { reviewerId, bioTitle: bioTitle.trim(), bioText: bioText.trim(), isRzd }
       const response = await fetch("/api/rp-bio-reviews", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reviewerId, topicUrl: topicUrl.trim(), isRzd }),
+        body: JSON.stringify(payload),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || "Проверка не выполнена")
       setTopicUrl("")
+      setBioTitle("")
+      setBioText("")
       setSelectedId(result.review.id)
       await mutate()
       toast.success("Проверка биографии завершена")
@@ -140,24 +149,63 @@ export function RpBioCheckSection() {
             <ShieldCheck className="size-5" style={{ color }} aria-hidden="true" />Новая проверка
           </h2>
           <p className={`text-sm ${muted}`}>
-            Вставьте ссылку на тему. Система проверит основную часть первого сообщения, а ответ об одобрении при наличии покажет отдельно.
+            Проверьте биографию по ссылке на форум или вставьте её текст вручную, если автоматическое чтение темы не сработало.
           </p>
         </CardHeader>
         <CardContent>
           <form className="flex flex-col gap-4" onSubmit={runCheck}>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="bio-url">Ссылка на тему форума</Label>
-              <p className={`text-xs ${muted}`}>Если форум блокирует прямую загрузку, публичная тема будет обработана текстовым сервисом r.jina.ai.</p>
-              <Input
-                id="bio-url"
-                type="url"
-                required
-                maxLength={500}
-                placeholder="https://forum.gtaprovince.ru/topic/…"
-                value={topicUrl}
-                onChange={(event) => setTopicUrl(event.target.value)}
-              />
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Способ добавления биографии">
+              <Button type="button" variant={inputMode === "link" ? "default" : "outline"} aria-pressed={inputMode === "link"} onClick={() => setInputMode("link")} style={inputMode === "link" ? { backgroundColor: color, color: "#111" } : undefined}>
+                По ссылке
+              </Button>
+              <Button type="button" variant={inputMode === "text" ? "default" : "outline"} aria-pressed={inputMode === "text"} onClick={() => setInputMode("text")} style={inputMode === "text" ? { backgroundColor: color, color: "#111" } : undefined}>
+                Вставить текст
+              </Button>
             </div>
+            {inputMode === "link" ? (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="bio-url">Ссылка на тему форума</Label>
+                <p className={`text-xs ${muted}`}>Если автоматическое чтение не сработает, переключитесь на «Вставить текст» и добавьте основное сообщение вручную.</p>
+                <Input
+                  id="bio-url"
+                  type="url"
+                  required
+                  maxLength={500}
+                  placeholder="https://forum.gtaprovince.ru/topic/…"
+                  value={topicUrl}
+                  onChange={(event) => setTopicUrl(event.target.value)}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="bio-title">Заголовок темы (необязательно)</Label>
+                  <Input
+                    id="bio-title"
+                    maxLength={200}
+                    placeholder="Биография Имя Фамилия"
+                    value={bioTitle}
+                    onChange={(event) => setBioTitle(event.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="bio-text">Текст биографии</Label>
+                  <p className={`text-xs ${muted}`}>Вставьте основное сообщение целиком, без ответов из темы. Минимум 100 символов.</p>
+                  <Textarea
+                    id="bio-text"
+                    required
+                    minLength={100}
+                    maxLength={60000}
+                    rows={12}
+                    value={bioText}
+                    onChange={(event) => setBioText(event.target.value)}
+                    placeholder="Вставьте сюда полный текст РП-биографии…"
+                    className="max-h-[32rem] min-h-48 resize-y"
+                  />
+                  <span className={`text-right text-xs ${muted}`}>{bioText.length.toLocaleString("ru-RU")} / 60 000</span>
+                </div>
+              </div>
+            )}
             <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm ${dark ? "border-white/10" : "border-black/10"}`}>
               <input
                 type="checkbox"
@@ -176,9 +224,9 @@ export function RpBioCheckSection() {
               <p className={muted}>ИИ не редактирует текст и не заменяет решение руководителя. Замечания будут сопровождаться цитатами, когда их удаётся подтвердить содержимым темы.</p>
             </div>
             {formError && <p className="rounded-lg border border-red-500/30 bg-red-500/[0.06] p-3 text-sm text-red-400" role="alert">{formError}</p>}
-            <Button type="submit" disabled={busy || !reviewerId} style={{ backgroundColor: color }} className="w-fit text-black hover:opacity-90">
+            <Button type="submit" disabled={busy || !reviewerId || (inputMode === "text" && bioText.trim().length < 100)} style={{ backgroundColor: color }} className="w-fit text-black hover:opacity-90">
               {busy ? <LoaderCircle className="animate-spin" data-icon="inline-start" /> : <BookOpenCheck data-icon="inline-start" />}
-              {busy ? "Проверяем тему…" : "Проверить по ссылке"}
+              {busy ? "Проверяем биографию…" : inputMode === "link" ? "Проверить по ссылке" : "Проверить текст"}
             </Button>
           </form>
         </CardContent>

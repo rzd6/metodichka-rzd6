@@ -77,6 +77,7 @@ type ScreenshotAnalysisItem = {
   isCurrentWeek: boolean | null
   hudTimeVisible: boolean
   serverSignatureVisible: boolean
+  serverSignatureText: string | null
   requiredChatPhraseVisible: boolean
   chatExcerpt: string | null
   activityType: string
@@ -4125,7 +4126,7 @@ export function ReportGenerationSection() {
                             <li key={`${group.id}-${item.index}`} className="text-xs text-muted-foreground">
                               Кадр {item.shotNumber} · {item.capturedDate ?? "дата не распознана"} {item.capturedTime ?? "время не распознано"} ·
                               {item.hudTimeVisible ? " HUD виден" : " нет времени на HUD"} ·
-                              {item.serverSignatureVisible ? " подпись сервера видна" : " нет подписи сервера"} ·
+                              {item.serverSignatureVisible ? ` подпись сервера видна${item.serverSignatureText ? ` («${item.serverSignatureText}»)` : ""}` : " нет читаемой подписи сервера"} ·
                               {item.requiredChatPhraseVisible ? " фраза в чате найдена" : " фраза в чате не подтверждена"}
                               {item.isCurrentWeek === false ? " · вне текущей недели" : item.isCurrentWeek === null ? " · неделя не подтверждена" : ""}
                               {item.chatExcerpt ? ` · «${item.chatExcerpt}»` : ""}
