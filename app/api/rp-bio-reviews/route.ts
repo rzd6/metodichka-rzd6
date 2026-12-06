@@ -210,6 +210,7 @@ export async function GET(request: NextRequest) {
     })
     return NextResponse.json({ reviews })
   } catch (error) {
+    console.error("[api/rp-bio-reviews] GET failed", error)
     return responseError(error, 500)
   }
 }
@@ -371,6 +372,7 @@ export async function POST(request: NextRequest) {
     if (error) throw error
     return NextResponse.json({ review })
   } catch (error) {
+    console.error("[api/rp-bio-reviews] POST failed", error)
     return responseError(error, 500)
   }
 }

@@ -131,7 +131,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     <ThemeContext.Provider
       value={{ theme, userProfile, updateTheme, updateUserProfile, toggleMode, setColorTheme, getTag }}
     >
-      <div className={`${getFontClass(theme.fontFamily)} ${getFontSizeClass(theme.fontSize)} min-h-screen`}>
+      <div
+        className={`${getFontSizeClass(theme.fontSize)} min-h-screen`}
+        style={{ fontFamily: getFontFamily(theme.fontFamily) }}
+      >
         {children}
       </div>
     </ThemeContext.Provider>
@@ -146,26 +149,25 @@ export function useTheme() {
   return context
 }
 
-function getFontClass(fontFamily: string) {
+function getFontFamily(fontFamily: string) {
   switch (fontFamily) {
     case "roboto":
-      return "[font-family:var(--font-roboto)]"
+      return '"Roboto", Arial, sans-serif'
     case "montserrat":
-      return "[font-family:var(--font-montserrat)]"
+      return '"Montserrat", sans-serif'
     case "nunito":
-      return "[font-family:var(--font-nunito)]"
+      return '"Nunito", sans-serif'
     case "oswald":
-      return "[font-family:var(--font-oswald)]"
+      return '"Oswald", sans-serif'
     case "merriweather":
-      return "[font-family:var(--font-merriweather)]"
-    case "playfair":
-      return "[font-family:var(--font-playfair)]"
     case "serif":
-      return "font-serif"
+      return '"Merriweather", Georgia, serif'
+    case "playfair":
+      return '"Playfair Display", Georgia, serif'
     case "mono":
-      return "[font-family:var(--font-mono)]"
+      return '"JetBrains Mono", ui-monospace, monospace'
     default:
-      return "[font-family:var(--font-inter)]"
+      return '"Inter", sans-serif'
   }
 }
 

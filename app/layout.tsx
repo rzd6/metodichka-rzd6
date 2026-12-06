@@ -1,59 +1,8 @@
 import type React from "react"
 import type { Metadata } from "next"
-import { Inter, JetBrains_Mono, Roboto, Montserrat, Nunito, Oswald, Merriweather, Playfair_Display } from "next/font/google"
 import { Suspense } from "react"
 import { ThemeProvider } from "@/contexts/theme-context"
 import "./globals.css"
-
-const inter = Inter({
-  subsets: ["latin", "cyrillic"],
-  variable: "--font-inter",
-  display: "swap",
-})
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin", "cyrillic"],
-  variable: "--font-mono",
-  display: "swap",
-})
-
-const roboto = Roboto({
-  subsets: ["latin", "cyrillic"],
-  variable: "--font-roboto",
-  display: "swap",
-  weight: ["400", "500", "700"],
-})
-
-const montserrat = Montserrat({
-  subsets: ["latin", "cyrillic"],
-  variable: "--font-montserrat",
-  display: "swap",
-})
-
-const nunito = Nunito({
-  subsets: ["latin", "cyrillic"],
-  variable: "--font-nunito",
-  display: "swap",
-})
-
-const oswald = Oswald({
-  subsets: ["latin", "cyrillic"],
-  variable: "--font-oswald",
-  display: "swap",
-})
-
-const merriweather = Merriweather({
-  subsets: ["latin", "cyrillic"],
-  variable: "--font-merriweather",
-  display: "swap",
-  weight: ["400", "700"],
-})
-
-const playfairDisplay = Playfair_Display({
-  subsets: ["latin", "cyrillic"],
-  variable: "--font-playfair",
-  display: "swap",
-})
 
 export const metadata: Metadata = {
   title: "Методичка РЖД",
@@ -71,8 +20,16 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="ru" style={{ backgroundColor: "#0a0a0a" }}>
-      <body className={`${inter.variable} ${jetbrainsMono.variable} ${roboto.variable} ${montserrat.variable} ${nunito.variable} ${oswald.variable} ${merriweather.variable} ${playfairDisplay.variable} antialiased`}>
+    <html lang="ru" className="bg-background" style={{ backgroundColor: "#0a0a0a" }}>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Merriweather:wght@400;700&family=Montserrat:wght@400;500;600;700&family=Nunito:wght@400;500;600;700&family=Oswald:wght@400;500;600;700&family=Playfair+Display:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap"
+          rel="stylesheet"
+        />
+      </head>
+      <body className="antialiased">
         <ThemeProvider>
           <Suspense fallback={<div>Loading...</div>}>{children}</Suspense>
         </ThemeProvider>
