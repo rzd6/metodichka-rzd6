@@ -45,7 +45,6 @@ export default defineConfig({
       NEON_POSTGRES_URL: bindings.text("postgresql://neondb_owner:npg_aSBV7k6oHPgp@ep-icy-flower-bbhvwnti-pooler.c-15.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require"),
       NEON_POSTGRES_DATABASE: bindings.text("neondb"),
       NEON_AUTH_BASE_URL: bindings.text("https://ep-icy-flower-bbhvwnti.neonauth.c-15.us-east-1.aws.neon.tech/neondb/auth"),
-      GROQ_API_KEY: bindings.text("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"),
       // Secrets — значения хранятся в дашборде, здесь только объявление
       GOOGLE_CLIENT_SECRET: bindings.secret(),
       GROQ_API_KEY: bindings.secret(),
