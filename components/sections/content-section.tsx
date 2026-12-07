@@ -60,6 +60,7 @@ interface ContentSectionProps {
   userNickname?: string
   userReportTag?: string
   secondaryRole?: string
+  assignedRoles?: UserRole[]
 }
 
 function SectionWrapper({ activeSection, children }: { activeSection: string; children: React.ReactNode }) {
@@ -73,7 +74,7 @@ const BUILTIN_IDS = new Set([
   "report-compiler", "admin", "report-generation", "rzd-website", "train-schedule", "mini-tasks", "bug-report", "rp-bio-check",
 ])
 
-export function ContentSection({ activeSection, onSectionChange, userRole, userNickname, userReportTag, secondaryRole }: ContentSectionProps) {
+export function ContentSection({ activeSection, onSectionChange, userRole, userNickname, userReportTag, secondaryRole, assignedRoles }: ContentSectionProps) {
   const [customSections, setCustomSections] = useState<CustomSection[]>([])
   const [customSectionsLoaded, setCustomSectionsLoaded] = useState(false)
 
@@ -115,7 +116,7 @@ export function ContentSection({ activeSection, onSectionChange, userRole, userN
       case "duty":
         return <DutySection />
       case "reports-section":
-        return <RadioReportsSection userRole={userRole} secondaryRole={secondaryRole} />
+        return <RadioReportsSection userRole={userRole} secondaryRole={secondaryRole} assignedRoles={assignedRoles} />
       case "contents":
         return (
           <ContentsSection

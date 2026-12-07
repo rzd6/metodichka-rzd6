@@ -17,7 +17,7 @@ import {
   FlaskConical,
   FileSearch,
 } from "lucide-react"
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import useSWR from "swr"
 import { SettingsModal } from "@/components/settings-modal"
 import { NotificationsModal } from "@/components/notifications-modal"
@@ -171,8 +171,30 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
   const [profileAvatar, setProfileAvatar] = useState<string | null>(null)
   const [unreadCount, setUnreadCount] = useState(0)
   const [builtinOverrides, setBuiltinOverrides] = useState<Record<string, BuiltinSectionOverride>>({})
+  const nicknameRef = useRef<HTMLHeadingElement>(null)
+  const [nicknameFontSize, setNicknameFontSize] = useState(18)
   const { theme } = useTheme()
   const router = useRouter()
+
+  const fitNickname = useCallback(() => {
+    const heading = nicknameRef.current
+    const availableWidth = heading?.parentElement?.clientWidth ?? 0
+    if (!heading || availableWidth <= 0) return
+    const canvas = document.createElement("canvas")
+    const context = canvas.getContext("2d")
+    if (!context) return
+    const style = window.getComputedStyle(heading)
+    context.font = `700 18px ${style.fontFamily}`
+    const textWidth = context.measureText(user.nickname).width
+    if (textWidth > 0) setNicknameFontSize(Math.min(18, Math.max(10, 18 * availableWidth / textWidth)))
+  }, [user.nickname])
+
+  useEffect(() => {
+    fitNickname()
+    const observer = new ResizeObserver(fitNickname)
+    if (nicknameRef.current?.parentElement) observer.observe(nicknameRef.current.parentElement)
+    return () => observer.disconnect()
+  }, [fitNickname, isCollapsed])
 
   const isTechAdmin = getUserRoles(user).includes("Тех. Администратор")
   const { data: vkNewsSync } = useSWR(
@@ -663,7 +685,7 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
                     />
                   </div>
                   <div className="flex-1 min-w-0 flex items-center">
-                    <h2 className="text-lg font-bold truncate" style={{ color: getTieColor() }}>
+                    <h2 ref={nicknameRef} className="whitespace-nowrap font-bold" style={{ color: getTieColor(), fontSize: `${nicknameFontSize}px`, lineHeight: 1.4 }}>
                       {user.nickname}
                     </h2>
                   </div>

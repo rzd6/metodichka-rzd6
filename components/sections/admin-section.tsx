@@ -273,7 +273,7 @@ export function AdminSection() {
     if (!currentUser) return []
     if (isCurrentTechAdmin()) {
       // Тех.Адм может создавать всё включая других Тех.Адм
-      return ["Руководство", "Заместитель", "Старший Состав", "ЦдУД", "ПТО", "Тех. Администратор"]
+      return ["Администратор", "Руководство", "Заместитель", "Старший Состав", "ЦдУД", "ПТО", "Тех. Администратор"]
     }
     if (userHasRole(currentUser, "Администратор")) {
       return ASSIGNABLE_ROLES
@@ -773,18 +773,16 @@ export function AdminSection() {
                 style={{ borderColor: getTieColor() + "50", color: getTieColor(), backgroundColor: getTieColor() + "12" }}
               >
                 <Users className="w-3 h-3" />
-                {users.length} всего
+                {users.filter((account) => ["Руководство", "Заместитель", "Старший Состав", "ЦдУД", "ПТО"].some((role) => getUserRoles(account).includes(role as UserRole))).length} сотрудников
               </span>
               {/* Per-role counts — only show roles that have at least one user */}
               {(
                 [
                   "Руководство",
-                  "Администратор",
                   "Заместитель",
                   "Старший Состав",
                   "ЦдУД",
                   "ПТО",
-                  "Тех. Администратор",
                 ] as const
               )
                 .map((role) => ({ role, count: users.filter((account) => getUserRoles(account).includes(role)).length }))

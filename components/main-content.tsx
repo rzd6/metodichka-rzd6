@@ -322,6 +322,7 @@ function MainContentInner() {
               userNickname={user?.nickname}
               userReportTag={user?.reportTag}
               secondaryRole={user?.secondaryRole}
+              assignedRoles={user?.roles}
             />
           </div>
           </div>

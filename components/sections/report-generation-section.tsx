@@ -1212,10 +1212,8 @@ export function ReportGenerationSection() {
     setCustomActivityType("")
     if (unprocessedImages.length === 0) setShowTitleDialog(false)
     toast({
-      title: uploadedGroups === groups.length ? "Группы загружены" : "Загрузка завершена частично",
-      description: unprocessedImages.length > 0
-        ? `Загружено групп: ${uploadedGroups} из ${groups.length}. Осталось скриншотов для повторной проверки: ${unprocessedImages.length}.`
-        : `Загружено групп: ${uploadedGroups} из ${groups.length}.`,
+      title: uploadedGroups === groups.length ? "Группы загружены" : uploadedGroups === 0 ? "Не удалось загрузить группы" : "Загрузка завершена частично",
+      description: `${uploadedGroups < groups.length ? `Не удалось загрузить групп: ${groups.length - uploadedGroups}. ` : ""}${unprocessedImages.length > 0 ? `Загружено групп: ${uploadedGroups} из ${groups.length}. Осталось скриншотов: ${unprocessedImages.length}.` : `Загружено групп: ${uploadedGroups} из ${groups.length}.`}`,
       variant: uploadedGroups === groups.length && unprocessedImages.length === 0 ? "default" : "destructive",
     })
   }
@@ -4389,7 +4387,7 @@ export function ReportGenerationSection() {
                     {isUploadingAnalyzedGroups ? "Загружаю группы…" : `Разложить и загрузить все группы (${screenshotAnalysis.groups.length})`}
                   </Button>
                 )}
-                <p className="text-xs text-muted-foreground">Замечания не блокируют загрузку. Если ИИ ошибся, сохраните скриншоты и перепроверьте их в лидерском отчёте.</p>
+                <p className="text-xs text-muted-foreground">Замечания не блокируют загрузку. При ошибке ИИ исправьте данные в группе перед загрузкой.</p>
               </section>
             )}
             {currentUploadTarget === "weekly" && pendingFiles.some((file) => file.type.startsWith("image/")) && !screenshotAnalysis ? (

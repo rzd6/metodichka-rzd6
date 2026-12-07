@@ -16,9 +16,10 @@ import type { UserGender } from "@/data/roles"
 interface RadioReportsSectionProps {
   userRole?: UserRole
   secondaryRole?: string
+  assignedRoles?: UserRole[]
 }
 
-export function RadioReportsSection({ userRole, secondaryRole }: RadioReportsSectionProps) {
+export function RadioReportsSection({ userRole, secondaryRole, assignedRoles = [] }: RadioReportsSectionProps) {
   const { theme } = useTheme()
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null)
   const [userTag, setUserTag] = useState("[ТЭГ]")
@@ -76,29 +77,23 @@ export function RadioReportsSection({ userRole, secondaryRole }: RadioReportsSec
   }
 
   const canSeeReport = (reportRank: string): boolean => {
-    if (!userRole) return true
-
-    if (isTechAdmin(userRole, secondaryRole)) return true
-
+    const roles = [...new Set([...(assignedRoles ?? []), ...(userRole ? [userRole] : [])])]
+    if (roles.length === 0) return true
+    if (roles.includes("Тех. Администратор") || (userRole && isTechAdmin(userRole, secondaryRole))) return true
     if (reportRank === "duty") return true
-
-    if (reportRank === "accident") return userRole !== "ПТО"
-
+    if (reportRank === "accident") return roles.some((role) => role !== "ПТО")
     if (reportRank === "senior") {
-      return userRole !== "ПТО" && userRole !== "ЦдУД"
+      return roles.some((role) => ["Администратор", "Руководство", "Заместитель", "Старший Состав"].includes(role))
     }
 
     const rankNumber = Number.parseInt(reportRank.replace("rank", ""))
-
-    if (userRole === "ПТО") {
-      return rankNumber >= 1 && rankNumber <= 2
-    } else if (userRole === "ЦдУД") {
-      return rankNumber >= 3 && rankNumber <= 5
-    } else if ((userRole as string) === "Старший Состав" || (userRole as string) === "Заместитель" || (userRole as string) === "Руководство") {
-      return rankNumber >= 3 && rankNumber <= 5
-    }
-
-    return false
+    return roles.some((role) => {
+      if (role === "ПТО") return rankNumber >= 1 && rankNumber <= 2
+      if (["ЦдУД", "Администратор", "Руководство", "Заместитель", "Старший Состав"].includes(role)) {
+        return rankNumber >= 3 && rankNumber <= 5
+      }
+      return false
+    })
   }
 
   const tableOfContents = [
@@ -608,7 +603,7 @@ export function RadioReportsSection({ userRole, secondaryRole }: RadioReportsSec
       >
         <CardHeader className="border-b pb-4" style={{ borderColor: getTieColor() }}>
           <h3 className="text-xl font-bold" style={{ color: getTieColor() }}>
-            Тэги рации по рангам
+            Тэги раци�� по рангам
           </h3>
           <p className={`text-sm ${theme.mode === "dark" ? "text-white/60" : "text-gray-500"}`}>
             Используйте эти тэги вместо [ТЭГ] в докладах
