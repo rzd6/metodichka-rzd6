@@ -9,6 +9,8 @@ export const maxDuration = 120
 const MAX_SCREENSHOTS = 3
 const MAX_FILE_BYTES = 3.5 * 1024 * 1024
 const MAX_TOTAL_BYTES = 3.5 * 1024 * 1024
+const GEMINI_MODEL_ORDER = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"] as const
+const GEMINI_FALLBACK_DELAY_MS = 1_750
 const ACTIVITY_TYPES = [
   "Лекция",
   "Лекция про объекты железной дороги",
@@ -173,17 +175,30 @@ export async function POST(request: NextRequest) {
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(105_000),
     }
-    const generateAnalysis = (modelId: string) => generateText({ model: google(modelId), ...generationOptions })
-
     const result = await (async () => {
-      try {
-        return await generateAnalysis("gemini-4-hydrogen")
-      } catch (primaryError) {
-        const status = getProviderStatus(primaryError)
-        if (status !== 429 && status !== 503) throw primaryError
-        console.warn("[api/analyze-report-screenshots] primary Gemini model unavailable; trying fallback", { status })
-        return generateAnalysis("gemini-3.8-flash")
+      let lastError: unknown
+
+      for (const [index, modelId] of GEMINI_MODEL_ORDER.entries()) {
+        try {
+          return await generateText({ model: google(modelId), ...generationOptions })
+        } catch (error) {
+          const status = getProviderStatus(error)
+          if (status !== 429 && status !== 503) throw error
+          lastError = error
+
+          const nextModel = GEMINI_MODEL_ORDER[index + 1]
+          if (!nextModel) throw error
+
+          console.warn("[api/analyze-report-screenshots] Gemini model unavailable; switching models", {
+            modelId,
+            nextModel,
+            status,
+          })
+          await new Promise((resolve) => setTimeout(resolve, GEMINI_FALLBACK_DELAY_MS))
+        }
       }
+
+      throw lastError
     })()
 
     const checked = new Set<number>()
