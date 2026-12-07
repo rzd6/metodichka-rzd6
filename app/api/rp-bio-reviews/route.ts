@@ -3,7 +3,7 @@ import { groq } from "@ai-sdk/groq"
 import { generateText, Output } from "ai"
 import { z } from "zod"
 import { getSupabaseServer } from "@/lib/supabase-server"
-import { normalizeStoredRole } from "@/data/roles"
+import { getAssignedRoles, normalizeStoredRole } from "@/data/roles"
 import { DEV_LOGIN, isDevAccount } from "@/lib/dev-account"
 
 export const dynamic = "force-dynamic"
@@ -174,8 +174,9 @@ async function authorize(reviewerId: string | null) {
   if (error) throw error
   if (!data) return null
   const role = normalizeStoredRole(String(data.position ?? ""))
-  const techAdmin = role === "Тех. Администратор" || data.secondary_role === "Тех. Администратор"
-  if (role !== "Руководство" && !techAdmin) return null
+  const assignedRoles = getAssignedRoles(role, data.secondary_role ? String(data.secondary_role) : undefined)
+  const techAdmin = assignedRoles.includes("Тех. Администратор")
+  if (!assignedRoles.includes("Руководство") && !assignedRoles.includes("Администратор") && !techAdmin) return null
   return { id: String(data.id), nickname: String(data.username ?? "Руководитель") }
 }
 

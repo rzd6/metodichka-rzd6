@@ -5,9 +5,10 @@ import { Button } from "@/components/ui/button"
 import { BugReportButton } from "@/components/bug-report-button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
-import { getAllUsers, addUser, updateUser, deleteUser, isTechAdmin, type User } from "@/data/users"
+import { getAllUsers, addUser, updateUser, deleteUser, isTechAdmin, userHasRole, getUserRoles, type User } from "@/data/users"
 import { useTheme } from "@/contexts/theme-context"
 import { ASSIGNABLE_ROLES, sortUsersByRole, POSITIONS_BY_ROLE, type UserRole } from "@/data/users"
+import { getLegacySecondaryRole, ROLE_RANK } from "@/data/roles"
 import {
   Trash2,
   Edit,
@@ -73,6 +74,7 @@ export function AdminSection() {
   const [editNickname, setEditNickname] = useState("")
   const [editPassword, setEditPassword] = useState("")
   const [editRole, setEditRole] = useState<UserRole>("ПТО")
+  const [editRoles, setEditRoles] = useState<UserRole[]>(["ПТО"])
   const [editPosition, setEditPosition] = useState("")
   const [showPasswords, setShowPasswords] = useState<{ [key: string]: boolean }>({})
   const [showNewPassword, setShowNewPassword] = useState(false)
@@ -138,23 +140,28 @@ export function AdminSection() {
   const canAddUser = () => {
     if (!currentUser) return false
     return (
-      currentUser.role === "Руководство" ||
-      currentUser.role === "Заместитель" ||
+      userHasRole(currentUser, "Руководство") ||
+      userHasRole(currentUser, "Администратор") ||
+      userHasRole(currentUser, "Заместитель") ||
       isCurrentTechAdmin()
     )
   }
 
   /** Returns true if the target user is "protected" — has Тех. Администратор as primary or secondary role.
    *  Only another Тех. Администратор can act on such users. */
-  const isTargetTechAdmin = (user: User) =>
-    user.role === "Тех. Администратор" || user.secondaryRole === "Тех. Администратор"
+  const isTargetTechAdmin = (user: User) => userHasRole(user, "Тех. Администратор")
+  const isTargetAdministrator = (user: User) => userHasRole(user, "Администратор")
+  const canManageTarget = (user: User) => {
+    if (isTargetTechAdmin(user)) return isCurrentTechAdmin()
+    if (isTargetAdministrator(user)) return isCurrentTechAdmin() || (!!currentUser && userHasRole(currentUser, "Администратор"))
+    return true
+  }
 
   const canDeleteUser = (user: User) => {
     if (!currentUser || !user.nickname?.trim()) return false
     // Тех. Администратор targets can only be managed by another Тех. Администратор
-    if (isTargetTechAdmin(user) && !isCurrentTechAdmin()) return false
-    if (isCurrentTechAdmin()) return true
-    if (currentUser.role === "Руководство") return true
+    if (!canManageTarget(user)) return false
+    if (isCurrentTechAdmin() || userHasRole(currentUser, "Руководство") || userHasRole(currentUser, "Администратор")) return true
     if (currentUser.role === "Заместитель" || currentUser.role === "Старший Состав") {
       return false
     }
@@ -164,9 +171,8 @@ export function AdminSection() {
   const canEditUser = (user: User) => {
     if (!currentUser || !user.nickname?.trim()) return false
     // Тех. Администратор targets can only be managed by another Тех. Администратор
-    if (isTargetTechAdmin(user) && !isCurrentTechAdmin()) return false
-    if (isCurrentTechAdmin()) return true
-    if (currentUser.role === "Руководство") return true
+    if (!canManageTarget(user)) return false
+    if (isCurrentTechAdmin() || userHasRole(currentUser, "Руководство") || userHasRole(currentUser, "Администратор")) return true
     if (currentUser.role === "Заместитель" || currentUser.role === "Старший Состав") {
       return false
     }
@@ -176,23 +182,18 @@ export function AdminSection() {
   const canSeePassword = (user: User) => {
     if (!currentUser || !user.nickname?.trim()) return false
     // Тех. Администратор targets can only be managed by another Тех. Администратор
-    if (isTargetTechAdmin(user) && !isCurrentTechAdmin()) return false
-    if (isCurrentTechAdmin()) return true
-    if (currentUser.role === "Руководство") return true
+    if (!canManageTarget(user)) return false
+    if (isCurrentTechAdmin() || userHasRole(currentUser, "Руководство") || userHasRole(currentUser, "Администратор")) return true
     return false
   }
 
   const canChangeRole = (user: User) => {
     if (!currentUser || !user.nickname?.trim()) return false
     // Тех. Администратор targets can only be managed by another Тех. Администратор
-    if (isTargetTechAdmin(user) && !isCurrentTechAdmin()) return false
-    if (isCurrentTechAdmin()) return true
-    if (currentUser.role === "Руководство") return true
-    if (currentUser.role === "Заместитель") {
-      return user.role === "ПТО" || user.role === "ЦдУД"
-    }
-    if (currentUser.role === "Старший Состав") {
-      return user.role === "ПТО" || user.role === "ЦдУД"
+    if (!canManageTarget(user)) return false
+    if (isCurrentTechAdmin() || userHasRole(currentUser, "Руководство") || userHasRole(currentUser, "Администратор")) return true
+    if (userHasRole(currentUser, "Заместитель") || userHasRole(currentUser, "Старший Состав")) {
+      return userHasRole(user, "ПТО") || userHasRole(user, "ЦдУД")
     }
     return false
   }
@@ -205,7 +206,6 @@ export function AdminSection() {
   const canGrantTechAdmin = (user: User) => {
     if (!currentUser || !user.nickname?.trim()) return false
     if (user.id === currentUser.id) return false
-    if (user.role === "Тех. Администратор") return false
     return isCurrentTechAdmin()
   }
 
@@ -216,17 +216,20 @@ export function AdminSection() {
   const canGrantRZD = (user: User) => {
     if (!currentUser || !user.nickname?.trim()) return false
     if (user.id === currentUser.id) return false
-    if (user.role === "Руководство") return false
-    // РЖД-only secondary holders cannot grant it; only primary Руководство or Тех. Администратор can
-    if (currentUser.secondaryRole === "РЖД" && !isCurrentTechAdmin() && currentUser.role !== "Руководство") return false
-    return currentUser.role === "Руководство" || isCurrentTechAdmin()
+    if (userHasRole(user, "Руководство")) return false
+    const actorHasLeadership = userHasRole(currentUser, "Руководство") || userHasRole(currentUser, "Администратор")
+    if (getLegacySecondaryRole(currentUser.secondaryRole) === "РЖД" && !isCurrentTechAdmin() && !actorHasLeadership) return false
+    return actorHasLeadership || isCurrentTechAdmin()
   }
 
   const handleToggleTechAdmin = async (user: User) => {
     if (!canGrantTechAdmin(user)) return
-    const isRemoving = user.secondaryRole === "Тех. Администратор"
-    const newSecondaryRole = isRemoving ? undefined : "Тех. Администратор"
-    await updateUser(user.id, { secondaryRole: newSecondaryRole })
+    const isRemoving = userHasRole(user, "Тех. Администратор")
+    const nextRoles: UserRole[] = isRemoving
+      ? getUserRoles(user).filter((role) => role !== "Тех. Администратор")
+      : [...getUserRoles(user), "Тех. Администратор"]
+    const newSecondaryRole = getLegacySecondaryRole(user.secondaryRole) === "РЖД" ? "РЖД" : undefined
+    await updateUser(user.id, { roles: nextRoles, role: user.role, secondaryRole: newSecondaryRole })
     const updatedUsers = await getAllUsers(true)
     setUsers(sortUsersByRole(updatedUsers))
 
@@ -245,9 +248,11 @@ export function AdminSection() {
 
   const handleToggleRZD = async (user: User) => {
     if (!canGrantRZD(user)) return
-    const isRemoving = user.secondaryRole === "РЖД"
-    const newSecondaryRole = isRemoving ? undefined : "РЖД"
-    await updateUser(user.id, { secondaryRole: newSecondaryRole })
+    const isRemoving = getLegacySecondaryRole(user.secondaryRole) === "РЖД"
+    const newSecondaryRole = isRemoving
+      ? userHasRole(user, "Тех. Администратор") ? "Тех. Администратор" : undefined
+      : "РЖД"
+    await updateUser(user.id, { roles: getUserRoles(user), role: user.role, secondaryRole: newSecondaryRole })
     const updatedUsers = await getAllUsers(true)
     setUsers(sortUsersByRole(updatedUsers))
 
@@ -270,10 +275,13 @@ export function AdminSection() {
       // Тех.Адм может создавать всё включая других Тех.Адм
       return ["Руководство", "Заместитель", "Старший Состав", "ЦдУД", "ПТО", "Тех. Администратор"]
     }
-    if (currentUser.role === "Руководство") {
+    if (userHasRole(currentUser, "Администратор")) {
       return ASSIGNABLE_ROLES
     }
-    if (currentUser.role === "Заместитель") {
+    if (userHasRole(currentUser, "Руководство")) {
+      return ASSIGNABLE_ROLES
+    }
+    if (userHasRole(currentUser, "Заместитель")) {
       return ["ЦдУД", "ПТО"]
     }
     return []
@@ -357,6 +365,7 @@ export function AdminSection() {
       setEditNickname(user.nickname)
       setEditPassword(user.password)
       setEditRole(user.role)
+      setEditRoles(getUserRoles(user))
       setEditPosition(user.position ?? "")
       const existingVkId = (user as any).vkId || ""
       setEditVkId(existingVkId)
@@ -479,33 +488,26 @@ export function AdminSection() {
     if (!user) return
 
   if (editNickname && (editPassword || !canSeePassword(user))) {
-    if (currentUser?.role === "Старший Состав" || currentUser?.role === "Заместитель") {
-        await updateUser(id, { nickname: editNickname, role: editRole, vkId: editVkId || undefined, vkAvatar: editVkAvatar || undefined, position: editPosition || undefined })
-      } else {
-        await updateUser(id, {
-          nickname: editNickname,
-          password: editPassword,
-          role: editRole,
-          vkId: editVkId || undefined,
-          vkAvatar: editVkAvatar || undefined,
-          position: editPosition || undefined,
-        })
-      }
+      const savedSecondaryRole = getLegacySecondaryRole(user.secondaryRole) === "РЖД"
+        ? "РЖД"
+        : editRoles.includes("Тех. Администратор") ? "Тех. Администратор" : undefined
+      await updateUser(id, {
+        nickname: editNickname,
+        ...(canSeePassword(user) ? { password: editPassword } : {}),
+        role: editRole,
+        roles: editRoles,
+        secondaryRole: savedSecondaryRole,
+        vkId: editVkId || undefined,
+        vkAvatar: editVkAvatar || undefined,
+        position: editPosition || undefined,
+      })
       const updatedUsers = await getAllUsers()
       const sortedUsers = sortUsersByRole(updatedUsers)
       setUsers(sortedUsers)
       setEditingUser(null)
 
-      // Log role change if the role was actually changed
-      if (currentUser && editRole !== user.role) {
-        const ROLE_RANK: Record<string, number> = {
-          "Тех. Администратор": 10,
-          "Руководство": 9,
-          "Заместитель": 8,
-          "Старший Состав": 7,
-          "ЦдУД": 5,
-          "ПТО": 3,
-        }
+      const rolesChanged = [...editRoles].sort().join("|") !== getUserRoles(user).sort().join("|")
+      if (currentUser && (editRole !== user.role || rolesChanged)) {
         const oldRank = ROLE_RANK[user.role] ?? 0
         const newRank = ROLE_RANK[editRole] ?? 0
         const action = newRank > oldRank ? "promote" : newRank < oldRank ? "demote" : "role_change"
@@ -546,7 +548,8 @@ export function AdminSection() {
 
   const getAvatarForRole = (role: User["role"]) => {
     const avatarMap: Record<User["role"], string> = {
-      Руководство: "/avatars/management.png",
+    Администратор: "/avatars/management.png",
+    Руководство: "/avatars/management.png",
       Заместитель: "/avatars/senior-staff.png",
       "Старший Состав": "/avatars/senior-staff.png",
       ЦдУД: "/avatars/cdud.png",
@@ -560,8 +563,9 @@ export function AdminSection() {
     const iconSize = size === "sm" ? "w-4 h-4" : "w-5 h-5"
   const color = "#ffffff"
 
-  switch (role) {
+      switch (role) {
       case "Руководство":
+      case "Администратор":
         return <Crown className={iconSize} style={{ color }} />
       case "Заместитель":
         return <Shield className={iconSize} style={{ color }} />
@@ -612,6 +616,7 @@ export function AdminSection() {
     let icon
     switch (role) {
       case "Руководство":
+      case "Администратор":
         icon = <Crown className={iconSize} style={{ color }} />
         break
       case "Заместитель":
@@ -774,6 +779,7 @@ export function AdminSection() {
               {(
                 [
                   "Руководство",
+                  "Администратор",
                   "Заместитель",
                   "Старший Состав",
                   "ЦдУД",
@@ -781,7 +787,7 @@ export function AdminSection() {
                   "Тех. Администратор",
                 ] as const
               )
-                .map((role) => ({ role, count: users.filter((u) => u.role === role).length }))
+                .map((role) => ({ role, count: users.filter((account) => getUserRoles(account).includes(role)).length }))
                 .filter(({ count }) => count > 0)
                 .map(({ role, count }) => (
                   <span
@@ -796,8 +802,8 @@ export function AdminSection() {
           )}
         </div>
           <div className="ml-auto flex shrink-0 items-center gap-2 self-stretch">
-            <BugReportButton sectionLabel="admin" />
-            <Button
+          {isCurrentTechAdmin() && <BugReportButton sectionLabel="admin" />}
+          <Button
 
             variant="outline"
             size="sm"
@@ -832,7 +838,7 @@ export function AdminSection() {
       ) : usersError ? (
         <div className={`flex items-center gap-3 p-4 rounded-xl border ${theme.mode === "dark" ? "bg-red-900/20 border-red-500/30 text-red-400" : "bg-red-50 border-red-200 text-red-600"}`}>
           <div className="w-2 h-2 rounded-full bg-current flex-shrink-0" />
-          <p className="text-sm">Не удалось подключить��я к базе данных. Проверьте соединение и попробуйте обновить страницу.</p>
+          <p className="text-sm">Не удалось подключить��я к базе данных. Пр��верьте соединение и попробуйте обновить страницу.</p>
         </div>
       ) : (
         <>
@@ -1075,23 +1081,30 @@ export function AdminSection() {
                           </div>
                         )}
                         {canChangeRole(user) && (
-                          <Select value={editRole} onValueChange={(value) => { setEditRole(value as UserRole); setEditPosition("") }}>
-                            <SelectTrigger
-                              className={`h-9 ${theme.mode === "dark"
-                                  ? "bg-white/5 border-white/10 text-white"
-                                  : "bg-white border-gray-300 text-black"
-                                }`}
-                            >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
+                          <fieldset className="rounded-lg border p-3">
+                            <legend className="px-1 text-xs font-semibold">Роли аккаунта</legend>
+                            <div className="flex flex-wrap gap-2">
                               {getAvailableRoles().map((role) => (
-                                <SelectItem key={role} value={role}>
-                                  {role}
-                                </SelectItem>
+                                <label key={role} className="inline-flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-xs">
+                                  <input
+                                    type="checkbox"
+                                    checked={editRoles.includes(role)}
+                                    onChange={(event) => {
+                                      const nextRoles = event.target.checked
+                                        ? [...new Set([...editRoles, role])]
+                                        : editRoles.filter((item) => item !== role)
+                                      if (nextRoles.length === 0) return
+                                      setEditRoles(nextRoles)
+                                      const dominantRole = [...nextRoles].sort((left, right) => ROLE_RANK[right] - ROLE_RANK[left])[0]
+                                      setEditRole(dominantRole)
+                                      setEditPosition("")
+                                    }}
+                                  />
+                                  <span>{role}</span>
+                                </label>
                               ))}
-                            </SelectContent>
-                          </Select>
+                            </div>
+                          </fieldset>
                         )}
                         {/* Должность — доступна если для этой роли есть список */}
                         {(() => {
@@ -1189,18 +1202,8 @@ export function AdminSection() {
                               >
                                 {user.nickname}
                               </h3>
-                              {getRoleBadge(user.role)}
-                              {user.secondaryRole === "Тех. Администратор" && (
-                                <span
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-xs font-semibold flex-shrink-0"
-                                  style={{ borderColor: getTieColor() + "50", color: getTieColor(), backgroundColor: getTieColor() + "12" }}
-                                  title="Дополнительная роль: Тех. Администратор"
-                                >
-                                  <Terminal className="w-3 h-3" />
-                                  Тех. Адм.
-                                </span>
-                              )}
-                              {user.secondaryRole === "РЖД" && (
+                              {getUserRoles(user).map((role) => <span key={role}>{getRoleBadge(role)}</span>)}
+                              {getLegacySecondaryRole(user.secondaryRole) === "РЖД" && (
                                 <span
                                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-xs font-semibold flex-shrink-0"
                                   style={{ borderColor: getTieColor() + "50", color: getTieColor(), backgroundColor: getTieColor() + "12" }}
@@ -1282,9 +1285,9 @@ export function AdminSection() {
                               onClick={() => handleToggleTechAdmin(user)}
                               variant="outline"
                               size="sm"
-                              title={user.secondaryRole === "Тех. Администратор" ? "Снять Тех. Администратора" : "Выдать Тех. Администратора"}
+                              title={userHasRole(user, "Тех. Администратор") ? "Снять Тех. Администратора" : "Выдать Тех. Администратора"}
                               className={`h-8 w-8 p-0 transition-all ${
-                                user.secondaryRole === "Тех. Администратор"
+                                userHasRole(user, "Тех. Администратор")
                                   ? "border-amber-500 text-amber-500 hover:bg-amber-500/10"
                                   : theme.mode === "dark"
                                   ? "border-white/20 hover:bg-white/5"

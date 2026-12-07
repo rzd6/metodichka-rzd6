@@ -9,6 +9,7 @@ import { Crown, Shield, UsersRound, Train, Wrench, Trash2, RefreshCw, Bug, Termi
 import Image from "next/image"
 import { getAvatarFilterFromColor } from "@/lib/color-utils"
 import type { UserRole } from "@/data/users"
+import { getAssignedRoles, getLegacySecondaryRole, normalizeStoredRole } from "@/data/roles"
 
 interface BugReport {
   id: string
@@ -23,6 +24,7 @@ interface BugReport {
 }
 
 const ROLE_AVATARS: Record<string, string> = {
+  Администратор: "/avatars/management.png",
   Руководство: "/avatars/management.png",
   Заместитель: "/avatars/senior-staff.png",
   "Старший Состав": "/avatars/senior-staff.png",
@@ -35,6 +37,7 @@ function RoleBadgeIcon({ role, color }: { role: string; color: string }) {
   const cls = "w-3 h-3"
   switch (role) {
     case "Руководство":
+    case "Администратор":
       return <Crown className={cls} style={{ color }} />
     case "Заместитель":
       return <Shield className={cls} style={{ color }} />
@@ -197,25 +200,17 @@ export function BugReportSection() {
                           <span className={`text-sm font-bold leading-tight ${textPrimary}`}>
                             {report.sender_nickname}
                           </span>
-                          {/* Bordered role badge — same style as admin section */}
-                          <span
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border text-xs font-semibold"
-                            style={{ borderColor: tieColor + "50", color: tieColor, backgroundColor: tieColor + "12" }}
-                          >
-                            <RoleBadgeIcon role={report.sender_role} color={tieColor} />
-                            {report.sender_role}
-                          </span>
-                          {report.sender_secondary_role === "Тех. Администратор" && (
+                          {getAssignedRoles(normalizeStoredRole(report.sender_role), report.sender_secondary_role ?? undefined).map((role) => (
                             <span
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-xs font-semibold flex-shrink-0"
+                              key={role}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border text-xs font-semibold"
                               style={{ borderColor: tieColor + "50", color: tieColor, backgroundColor: tieColor + "12" }}
-                              title="Дополнительная роль: Тех. Администратор"
                             >
-                              <Terminal className="w-3 h-3" />
-                              Тех. Адм.
+                              <RoleBadgeIcon role={role} color={tieColor} />
+                              {role}
                             </span>
-                          )}
-                          {report.sender_secondary_role === "РЖД" && (
+                          ))}
+                          {getLegacySecondaryRole(report.sender_secondary_role ?? undefined) === "РЖД" && (
                             <span
                               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-xs font-semibold flex-shrink-0"
                               style={{ borderColor: tieColor + "50", color: tieColor, backgroundColor: tieColor + "12" }}

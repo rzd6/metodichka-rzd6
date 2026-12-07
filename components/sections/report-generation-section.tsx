@@ -45,7 +45,7 @@ import {
   allPositions,
   type Position,
 } from "@/data/positions"
-import { getAllUsers } from "@/data/users"
+import { getAllUsers, getUserRoles, type UserRole } from "@/data/users"
 import { getThemeColor } from "@/lib/theme-utils" // Import centralized utility
 
 type ReportType = "weekly" | "pto" | "cdud" | "warning" | "leader"
@@ -102,6 +102,8 @@ type ScreenshotAnalysis = {
   week: { start: string; end: string }
   screenshots: ScreenshotAnalysisItem[]
   groups: ScreenshotAnalysisGroup[]
+  failedBatches?: string[]
+  unprocessedFiles?: File[]
 }
 
 interface WorkEntry {
@@ -1020,42 +1022,36 @@ export function ReportGenerationSection() {
       setAnalysisProgress({ completed: 0, total: batches.length })
 
       let completedBatches = 0
-      for (let batchOffset = 0; batchOffset < batches.length; batchOffset += 2) {
-        const batchResults = await Promise.all(
-          batches.slice(batchOffset, batchOffset + 2).map(async (batch, relativeIndex) => {
-            const batchIndex = batchOffset + relativeIndex
-            const formData = new FormData()
-            batch.files.forEach((file) => formData.append("screenshots", file, file.name))
+      const failedBatches: string[] = []
+      for (const [batchIndex, batch] of batches.entries()) {
+        try {
+          const formData = new FormData()
+          batch.files.forEach((file) => formData.append("screenshots", file, file.name))
 
-            let response: Response | null = null
-            let result: any = {}
-            for (let attempt = 0; attempt < 3; attempt += 1) {
-              try {
-                response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
-              } catch (error) {
-                throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${error instanceof Error ? error.message : "ошибка соединения"}`)
-              }
-              result = await response.json().catch(() => ({}))
-              if (response.status !== 429 || attempt === 2) break
-              await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500))
+          let response: Response | null = null
+          let result: any = {}
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            try {
+              response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
+            } catch (error) {
+              if (attempt === 2) throw error
+              await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1200))
+              continue
             }
+            result = await response.json().catch(() => ({}))
+            if (![429, 503].includes(response.status) || attempt === 2) break
+            await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1800))
+          }
 
-            if (!response?.ok) {
-              throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${result.error || "не удалось проверить изображения"}`)
-            }
+          if (!response?.ok) {
+            throw new Error(result.error || `HTTP ${response?.status ?? "ошибка соединения"}`)
+          }
 
-            const batchScreenshots: Omit<ScreenshotAnalysisItem, "file">[] = result.screenshots ?? []
-            if (batchScreenshots.length !== batch.files.length) {
-              throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ИИ вернул не все изображения.`)
-            }
+          const batchScreenshots: Omit<ScreenshotAnalysisItem, "file">[] = result.screenshots ?? []
+          if (batchScreenshots.length !== batch.files.length) {
+            throw new Error("ИИ вернул не все изображения в пакете.")
+          }
 
-            completedBatches += 1
-            setAnalysisProgress({ completed: completedBatches, total: batches.length })
-            return { batch, batchIndex, batchScreenshots, result }
-          }),
-        )
-
-        for (const { batch, batchIndex, batchScreenshots, result } of batchResults) {
           for (const item of batchScreenshots) {
             const index = batch.startIndex + item.index
             const groupId = `batch-${batchIndex}-${item.groupId}`
@@ -1067,15 +1063,17 @@ export function ReportGenerationSection() {
               screenshotByIndex.set(index, { ...item, index, groupId, file: imageFiles[index] })
             }
           }
-
           analysisWeek ??= result.week
+        } catch (error) {
+          failedBatches.push(`Пакет ${batchIndex + 1}: ${error instanceof Error ? error.message : "ошибка анализа"}`)
+        } finally {
+          completedBatches += 1
+          setAnalysisProgress({ completed: completedBatches, total: batches.length })
         }
       }
 
-      if (!analysisWeek) throw new Error("Не удалось получить период отчёта из ответа ИИ.")
-
-      if (screenshotByIndex.size !== imageFiles.length) {
-        throw new Error(`Обработано изображений: ${screenshotByIndex.size} из ${imageFiles.length}. Попробуйте повторить проверку.`)
+      if (!analysisWeek || screenshotByIndex.size === 0) {
+        throw new Error(failedBatches.join("; ") || "Не удалось получить период отчёта из ответа ИИ.")
       }
 
       const mergedScreenshots = [...screenshotByIndex.entries()].map(([index, item]) => ({
@@ -1154,10 +1152,17 @@ export function ReportGenerationSection() {
         const rightTime = right.screenshots[0]?.capturedTime ?? "99:99"
         return `${leftDate}T${leftTime}`.localeCompare(`${rightDate}T${rightTime}`)
       })
-      const orderedFiles = screenshots.map((item) => item.file)
-      const otherFiles = filesToAnalyze.filter((file) => !file.type.startsWith("image/"))
-      setPendingFiles([...orderedFiles, ...otherFiles])
-      setScreenshotAnalysis({ week: analysisWeek, screenshots, groups })
+      const analyzedFiles = new Set(screenshots.map((item) => item.file))
+      const unprocessedImages = imageFiles.filter((file) => !analyzedFiles.has(file))
+      setPendingFiles(filesToAnalyze)
+      setScreenshotAnalysis({ week: analysisWeek, screenshots, groups, failedBatches, unprocessedFiles: unprocessedImages })
+      if (failedBatches.length > 0 || unprocessedImages.length > 0) {
+        toast({
+          title: "Анализ выполнен частично",
+          description: `Готовы группы для ${screenshots.length} из ${imageFiles.length} скриншотов. Неразобранные файлы сохранены — можно повторить проверку.`,
+          variant: "destructive",
+        })
+      }
     } catch (error) {
       toast({
         title: "Не удалось проверить скриншоты",
@@ -1198,17 +1203,20 @@ export function ReportGenerationSection() {
       if (uploaded) uploadedGroups += 1
     }
     setIsUploadingAnalyzedGroups(false)
-    setShowTitleDialog(false)
-    setPendingFiles([])
+    const unprocessedImages = screenshotAnalysis?.unprocessedFiles ?? []
+    setPendingFiles(unprocessedImages)
+    setScreenshotAnalysis(null)
+    setSelectedScreenshotGroup(null)
     setEntryTitle("")
     setActivityType("")
     setCustomActivityType("")
-    setScreenshotAnalysis(null)
-    setSelectedScreenshotGroup(null)
+    if (unprocessedImages.length === 0) setShowTitleDialog(false)
     toast({
       title: uploadedGroups === groups.length ? "Группы загружены" : "Загрузка завершена частично",
-      description: `Загружено групп: ${uploadedGroups} из ${groups.length}.`,
-      variant: uploadedGroups === groups.length ? "default" : "destructive",
+      description: unprocessedImages.length > 0
+        ? `Загружено групп: ${uploadedGroups} из ${groups.length}. Осталось скриншотов для повторной проверки: ${unprocessedImages.length}.`
+        : `Загружено групп: ${uploadedGroups} из ${groups.length}.`,
+      variant: uploadedGroups === groups.length && unprocessedImages.length === 0 ? "default" : "destructive",
     })
   }
 
@@ -1745,21 +1753,19 @@ export function ReportGenerationSection() {
     const position = previewPosition || currentUser?.position || ""
     if (!position) return true
 
-    const role = getRoleFromPosition(position as Position)
-    const secondaryRole = (currentUser as any)?.secondaryRole
+    const positionRole = getRoleFromPosition(position as Position)
+    const assignedRoles = currentUser ? getUserRoles(currentUser as any) : [positionRole]
+    const hasRole = (wanted: UserRole) => assignedRoles.includes(wanted)
 
-    // Тех. Администратор (primary or secondary) sees all report types
-    if (role === "Тех. Администратор" || secondaryRole === "Тех. Администратор") return true
-    // Руководство sees all report types
-    if (role === "Руководство") return true
+    if (hasRole("Тех. Администратор") || hasRole("Руководство") || hasRole("Администратор")) return true
 
     switch (type) {
       case "weekly":
-        return role === "Заместитель" || role === "Старший Состав"
+        return hasRole("Заместитель") || hasRole("Старший Состав")
       case "pto":
-        return role === "ПТО"
+        return hasRole("ПТО")
       case "cdud":
-        return role === "ЦдУД"
+        return hasRole("ЦдУД")
       case "warning":
         return true
       case "leader":
@@ -2398,13 +2404,14 @@ export function ReportGenerationSection() {
         if (!uploaded || !selectedGroup || !screenshotAnalysis) return
 
         const remainingGroups = screenshotAnalysis.groups.filter((group) => group.id !== selectedGroup.id)
+        const unprocessedFiles = screenshotAnalysis.unprocessedFiles ?? []
         setScreenshotAnalysis(remainingGroups.length > 0 ? { ...screenshotAnalysis, groups: remainingGroups } : null)
         setSelectedScreenshotGroup(null)
-        setPendingFiles([])
+        setPendingFiles(remainingGroups.length === 0 ? unprocessedFiles : [])
         setEntryTitle("")
         setActivityType("")
         setCustomActivityType("")
-        if (remainingGroups.length === 0) setShowTitleDialog(false)
+        if (remainingGroups.length === 0 && unprocessedFiles.length === 0) setShowTitleDialog(false)
       })()
     }
   }
@@ -2430,8 +2437,7 @@ export function ReportGenerationSection() {
         </div>
       </div>
 
-      {(currentUser?.role === "Тех. Администратор" ||
-        currentUser?.secondaryRole === "Тех. Администратор") && (
+  {currentUser && getUserRoles(currentUser as any).includes("Тех. Администратор") && (
         <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3">
           <Label htmlFor="report-preview-position">Временная должность для генерации</Label>
           <Select
@@ -4334,6 +4340,14 @@ export function ReportGenerationSection() {
                   <p className="text-sm font-semibold">AI-проверка и сортировка</p>
                   <p className="text-xs text-muted-foreground">Неделя по Москве: {screenshotAnalysis.week.start} — {screenshotAnalysis.week.end}.</p>
                 </div>
+                {screenshotAnalysis.unprocessedFiles && screenshotAnalysis.unprocessedFiles.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                    <p className="text-xs text-muted-foreground">Не обработано скриншотов: {screenshotAnalysis.unprocessedFiles.length}. После загрузки готовых групп их можно перепроверить отдельно.</p>
+                  </div>
+                )}
+                {screenshotAnalysis.failedBatches && screenshotAnalysis.failedBatches.length > 0 && (
+                  <p className="text-xs text-muted-foreground">Неудачные запросы повторены автоматически: {screenshotAnalysis.failedBatches.join("; ")}</p>
+                )}
                 <div className="space-y-2">
                   {screenshotAnalysis.groups.map((group, groupIndex) => {
                     const reviewFlags = getScreenshotReviewFlags(group.screenshots, group.expectedShots, screenshotAnalysis.week)
@@ -4378,7 +4392,15 @@ export function ReportGenerationSection() {
                 <p className="text-xs text-muted-foreground">Замечания не блокируют загрузку. Если ИИ ошибся, сохраните скриншоты и перепроверьте их в лидерском отчёте.</p>
               </section>
             )}
-            {currentUploadTarget === "weekly" && screenshotAnalysis && !selectedScreenshotGroup
+            {currentUploadTarget === "weekly" && pendingFiles.some((file) => file.type.startsWith("image/")) && !screenshotAnalysis ? (
+              <div className="space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3" role="status">
+                <p className="text-sm font-medium">Сначала завершите проверку скриншотов</p>
+                <p className="text-xs text-muted-foreground">Заголовок и тип активности нельзя вводить вручную для изображений до успешной AI-проверки.</p>
+                <Button type="button" variant="outline" onClick={() => void analyzeScreenshots(pendingFiles)} disabled={isAnalyzingScreenshots}>
+                  Повторить проверку
+                </Button>
+              </div>
+            ) : currentUploadTarget === "weekly" && screenshotAnalysis && !selectedScreenshotGroup
               ? null
               : currentUploadTarget === "pto" || currentUploadTarget === "cdud" ? (
               <div className="space-y-2">

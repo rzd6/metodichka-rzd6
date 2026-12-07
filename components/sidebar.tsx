@@ -26,7 +26,8 @@ import { useRouter } from "next/navigation"
 import type { JSX } from "react"
 import Image from "next/image"
 import type { UserRole } from "@/data/users"
-import { getAllUsers, getEffectiveReportTag, getUserAvatar } from "@/data/users"
+import { getAllUsers, getUserAvatar, getUserRoles } from "@/data/users"
+import { ALL_ROLES, ROLE_RANK } from "@/data/roles"
 import {
   canAccessManagement,
   canAccessReportCompiler,
@@ -55,7 +56,8 @@ interface LocalUser {
   nickname: string
   role: UserRole
   vkAccessToken: string
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
+  roles?: UserRole[]
   reportTag?: string
 }
 
@@ -67,48 +69,36 @@ interface SidebarProps {
   user: LocalUser
 }
 
-const DEV_ROLES: UserRole[] = [
-  "Тех. Администратор",
-  "Руководство",
-  "Заместитель",
-  "Старший Состав",
-  "ЦдУД",
-  "ПТО",
-]
-
 function DevRoleSwitcher({
-  currentRole,
+  currentRoles,
   isCollapsed,
   tieColor,
   isDark,
 }: {
-  currentRole: UserRole
+  currentRoles: UserRole[]
   isCollapsed: boolean
   tieColor: string
   isDark: boolean
 }) {
   const [open, setOpen] = useState(false)
 
-  const switchRole = (role: UserRole) => {
-    setOpen(false)
+  const switchRoles = (role: UserRole, checked: boolean) => {
+    const nextRoles = checked
+      ? [...new Set([...currentRoles, role])]
+      : currentRoles.filter((item) => item !== role)
+    if (nextRoles.length === 0) return
+    const dominantRole = [...nextRoles].sort((left, right) => ROLE_RANK[right] - ROLE_RANK[left])[0]
     try {
       const stored = JSON.parse(localStorage.getItem("currentUser") || "{}")
-      stored.role = role
+      stored.role = dominantRole
+      stored.roles = nextRoles
       stored.isDev = true
-      // When switching away from Тех. Администратор, remove secondaryRole
-      // so role-based visibility checks reflect the selected role accurately.
-      // When switching back to Тех. Администратор, restore it.
-      if (role === "Тех. Администратор") {
-        stored.secondaryRole = "Тех. Администратор"
-      } else {
-        delete stored.secondaryRole
-      }
+      stored.secondaryRole = nextRoles.includes("Тех. Администратор") ? "Тех. Администратор" : undefined
       localStorage.setItem("currentUser", JSON.stringify(stored))
-      window.dispatchEvent(new CustomEvent("devRoleChanged", { detail: { role } }))
-      // Full reload so all role-based UI recalculates cleanly
-      window.location.reload()
+      window.dispatchEvent(new CustomEvent("devRoleChanged", { detail: { role: dominantRole, roles: nextRoles } }))
+      window.dispatchEvent(new Event("userDataUpdated"))
     } catch {
-      // ignore
+      // ignore storage failures
     }
   }
 
@@ -133,15 +123,11 @@ function DevRoleSwitcher({
             style={{ backgroundColor: bg, borderColor: border }}
           >
             <p className={`text-[10px] uppercase font-bold px-3 pt-2 pb-1 ${textMuted}`}>DEV: роль</p>
-            {DEV_ROLES.map((r) => (
-              <button
-                key={r}
-                onClick={() => switchRole(r)}
-                className="w-full text-left px-3 py-1.5 text-xs hover:opacity-80 transition-opacity"
-                style={{ color: r === currentRole ? tieColor : isDark ? "#fff" : "#000", fontWeight: r === currentRole ? 700 : 400 }}
-              >
-                {r === currentRole ? "• " : ""}{r}
-              </button>
+            {ALL_ROLES.map((r) => (
+              <label key={r} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs" style={{ color: isDark ? "#fff" : "#000" }}>
+                <input type="checkbox" checked={currentRoles.includes(r)} onChange={(event) => switchRoles(r, event.target.checked)} aria-label={`Назначить роль ${r}`} />
+                <span>{r}</span>
+              </label>
             ))}
           </div>
         )}
@@ -157,7 +143,7 @@ function DevRoleSwitcher({
         style={{ borderColor: tieColor + "60", color: tieColor, backgroundColor: tieColor + "10" }}
       >
         <FlaskConical className="w-3.5 h-3.5 flex-shrink-0" />
-        <span className="flex-1 text-left truncate">DEV: {currentRole}</span>
+        <span className="flex-1 text-left truncate">DEV: {currentRoles.join(" · ")}</span>
         <span className="text-[10px] opacity-60">{open ? "▲" : "▼"}</span>
       </button>
       {open && (
@@ -166,15 +152,11 @@ function DevRoleSwitcher({
           style={{ backgroundColor: bg, borderColor: border }}
         >
           <p className={`text-[10px] uppercase font-bold px-3 pt-2 pb-1 ${textMuted}`}>Сменить роль</p>
-          {DEV_ROLES.map((r) => (
-            <button
-              key={r}
-              onClick={() => switchRole(r)}
-              className="w-full text-left px-3 py-1.5 text-xs hover:opacity-80 transition-opacity"
-              style={{ color: r === currentRole ? tieColor : isDark ? "#fff" : "#000", fontWeight: r === currentRole ? 700 : 400 }}
-            >
-              {r === currentRole ? "• " : ""}{r}
-            </button>
+          {ALL_ROLES.map((r) => (
+            <label key={r} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs" style={{ color: isDark ? "#fff" : "#000" }}>
+              <input type="checkbox" checked={currentRoles.includes(r)} onChange={(event) => switchRoles(r, event.target.checked)} aria-label={`Назначить роль ${r}`} />
+              <span>{r}</span>
+            </label>
           ))}
         </div>
       )}
@@ -192,9 +174,7 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
   const { theme } = useTheme()
   const router = useRouter()
 
-  const isTechAdmin = user.role === "Тех. Администратор" || user.secondaryRole === "Тех. Администратор"
-
-  const [displayTag, setDisplayTag] = useState("")
+  const isTechAdmin = getUserRoles(user).includes("Тех. Администратор")
   const { data: vkNewsSync } = useSWR(
     user?.id ? "/api/vk/news/sync" : null,
     async (url: string) => {
@@ -239,12 +219,8 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
         const current = freshUser ? { ...stored, ...freshUser } : stored
         if (freshUser) localStorage.setItem("currentUser", JSON.stringify(current))
         setProfileAvatar(getUserAvatar(current) || null)
-        if (current?.role) {
-          setDisplayTag(getEffectiveReportTag(current))
-        }
       } catch {
         setProfileAvatar(null)
-        setDisplayTag("")
       }
     }
     loadAvatar()
@@ -274,8 +250,9 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
         const all = await getArticles()
         const visible = all.filter((a: any) => {
           if (!a.is_published || !Array.isArray(a.allowed_roles)) return false
-          if (user.role === "Тех. Администратор" || user.secondaryRole === "Тех. Администратор") return true
-          return a.allowed_roles.includes(user.role) || (user.secondaryRole ? a.allowed_roles.includes(user.secondaryRole) : false)
+  const assignedRoles = getUserRoles(user)
+  if (assignedRoles.includes("Администратор")) assignedRoles.push("Руководство")
+  return assignedRoles.some((role) => a.allowed_roles.includes(role))
         })
         const count = visible.filter((a: any) => !readIds.has(String(a.id))).length
         setUnreadCount(count)
@@ -302,8 +279,9 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
   }
 
   const getAvatarForRole = (role: UserRole) => {
-    const avatarMap: Record<UserRole, string> = {
-      Руководство: "/avatars/management.png",
+  const avatarMap: Record<UserRole, string> = {
+    Администратор: "/avatars/management.png",
+    Руководство: "/avatars/management.png",
       Заместитель: "/avatars/senior-staff.png",
       "Старший Состав": "/avatars/senior-staff.png",
       ЦдУД: "/avatars/cdud.png",
@@ -637,9 +615,10 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
     const iconSize = "w-3 h-3"
     const color = getTieColor()
 
-    switch (role) {
-      case "Руководство":
-        return <Crown className={iconSize} style={{ color }} />
+  switch (role) {
+    case "Руководство":
+    case "Администратор":
+      return <Crown className={iconSize} style={{ color }} />
       case "Заместитель":
         return <Shield className={iconSize} style={{ color }} />
       case "Старший Состав":
@@ -685,21 +664,18 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
                   </div>
                   <div className="flex-1 min-w-0 flex items-center">
                     <h2 className="text-lg font-bold truncate" style={{ color: getTieColor() }}>
-                      {user.role}
+                      {user.nickname}
                     </h2>
                   </div>
                 </div>
                 <div className="w-full h-px bg-white/20 mb-2" />
-                <div className="mb-2">
-                  <p className={`text-xs ${theme.mode === "dark" ? "text-white/50" : "text-gray-400"} mb-1`}>
-                    {user.nickname}
-                  </p>
-                  <div className="flex items-center gap-1.5">
-                    {getRoleBadgeIcon(user.role)}
-                    <span className="text-xs truncate" style={{ color: getTieColor() }}>
-                      {displayTag || user.role}
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {getUserRoles(user).map((role) => (
+                    <span key={role} className="inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium" style={{ borderColor: getTieColor() + "60", color: getTieColor(), backgroundColor: getTieColor() + "12" }}>
+                      {getRoleBadgeIcon(role)}
+                      <span className="truncate">{role}</span>
                     </span>
-                  </div>
+                  ))}
                 </div>
               </>
             )}
@@ -763,7 +739,7 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
           {/* Dev role switcher — visible only to the hidden test account */}
           {user.nickname === "v0_dev_rzd" && (
             <DevRoleSwitcher
-              currentRole={user.role}
+              currentRoles={getUserRoles(user)}
               isCollapsed={isCollapsed}
               tieColor={getTieColor()}
               isDark={theme.mode === "dark"}

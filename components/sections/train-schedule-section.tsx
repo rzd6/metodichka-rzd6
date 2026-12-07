@@ -62,7 +62,7 @@ interface TrainShift {
 interface TrainScheduleSectionProps {
   userRole: UserRole
   userNickname?: string
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
 }
 
 const ALL_CLASSES = ["Пассажирский", "Скоростной", "Туристический", "Пригородный"] as const

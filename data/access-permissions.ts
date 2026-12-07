@@ -1,7 +1,7 @@
-import type { UserRole } from "@/data/roles"
+import { getLegacySecondaryRole, hasAssignedRole, type UserRole } from "@/data/roles"
 
 function isTechAdminRole(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Тех. Администратор" || secondaryRole === "Тех. Администратор"
+  return hasAssignedRole(role, secondaryRole, "Тех. Администратор")
 }
 
 export interface SectionPermissionDef {
@@ -20,60 +20,60 @@ export const CONFIGURABLE_SECTIONS: SectionPermissionDef[] = [
     id: "lectures",
     label: "Лекции",
     description: "Блок обучения: лекции, тренировки, мероприятия, экзамены",
-    allowedRoles: ["Руководство", "Заместитель", "Старший Состав"],
+    allowedRoles: ["Руководство", "Администратор", "Заместитель", "Старший Состав"],
     allowSecondaryRZD: true,
   },
   {
     id: "training",
     label: "Тренировки",
-    allowedRoles: ["Руководство", "Заместитель", "Старший Состав"],
+    allowedRoles: ["Руководство", "Администратор", "Заместитель", "Старший Состав"],
     allowSecondaryRZD: true,
   },
   {
     id: "events",
     label: "Мероприятия",
-    allowedRoles: ["Руководство", "Заместитель", "Старший Состав"],
+    allowedRoles: ["Руководство", "Администратор", "Заместитель", "Старший Состав"],
     allowSecondaryRZD: true,
   },
   {
     id: "exams",
     label: "Экзамены",
-    allowedRoles: ["Руководство", "Заместитель", "Старший Состав"],
+    allowedRoles: ["Руководство", "Администратор", "Заместитель", "Старший Состав"],
     allowSecondaryRZD: true,
   },
   {
     id: "orders",
     label: "Приказы",
-    allowedRoles: ["Руководство", "Заместитель", "Старший Состав"],
+    allowedRoles: ["Руководство", "Администратор", "Заместитель", "Старший Состав"],
     allowSecondaryRZD: true,
   },
   {
     id: "gov-wave",
     label: "Гос. волна",
-    allowedRoles: ["Руководство", "Заместитель"],
+    allowedRoles: ["Руководство", "Администратор", "Заместитель"],
     allowSecondaryRZD: true,
   },
   {
     id: "report-generation",
     label: "Генерация отчётов",
-    allowedRoles: ["ПТО", "ЦдУД", "Старший Состав", "Заместитель", "Руководство"],
+    allowedRoles: ["ПТО", "ЦдУД", "Старший Состав", "Заместитель", "Руководство", "Администратор"],
   },
   {
     id: "report-compiler",
     label: "Составитель докладов",
-    allowedRoles: ["Руководство", "Заместитель", "Старший Состав", "ЦдУД"],
+    allowedRoles: ["Руководство", "Администратор", "Заместитель", "Старший Состав", "ЦдУД"],
     allowSecondaryRZD: true,
   },
   {
     id: "rzd-website",
     label: "Официальные уведомления",
-    allowedRoles: ["Руководство", "Заместитель", "Старший Состав"],
+    allowedRoles: ["Руководство", "Администратор", "Заместитель", "Старший Состав"],
     allowSecondaryRZD: true,
   },
   {
     id: "admin",
     label: "Управление (аккаунты)",
-    allowedRoles: ["Руководство", "Заместитель", "Старший Состав"],
+    allowedRoles: ["Руководство", "Администратор", "Заместитель", "Старший Состав"],
     allowSecondaryRZD: true,
   },
   {
@@ -104,9 +104,10 @@ export function canAccessConfiguredSection(
   const def = permissions[sectionId]
   if (!def) return true
 
-  if (def.allowSecondaryRZD && secondaryRole === "РЖД") return true
+  const legacyRole = getLegacySecondaryRole(secondaryRole)
+  if (def.allowSecondaryRZD && legacyRole === "РЖД") return true
 
-  return def.allowedRoles.includes(role)
+  return def.allowedRoles.some((allowedRole) => hasAssignedRole(role, secondaryRole, allowedRole))
 }
 
 /** Образовательный блок целиком */

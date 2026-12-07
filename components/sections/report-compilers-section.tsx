@@ -52,7 +52,7 @@ interface ClaimedShift {
 interface ReportCompilerSectionProps {
   userRole?: UserRole
   userNickname?: string
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
 }
 
 function getMoscowDateISO(): string {

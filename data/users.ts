@@ -2,6 +2,9 @@ import {
   type UserRole,
   type UserGender,
   normalizeStoredRole,
+  getAssignedRoles,
+  getLegacySecondaryRole,
+  hasAssignedRole,
   sortUsersByRole,
   DEFAULT_REPORT_TAGS,
   POSITION_REPORT_TAGS,
@@ -21,12 +24,13 @@ export interface User {
   nickname: string
   password: string
   role: UserRole
+  roles?: UserRole[]
   createdAt: string
   vkId?: string
   vkAvatar?: string
   avatar?: string
   customAvatar?: string
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
   reportTag?: string
   gender?: UserGender
   /** Должность пользователя (конкретная, в рамках роли) */
@@ -48,20 +52,20 @@ export function setCachedSectionPermissions(perms: typeof cachedPermissions) {
 
 function rowToUser(row: Record<string, unknown>): User {
   const role = normalizeStoredRole(String(row.position ?? row.role ?? "ЦдУД"))
+  const storedSecondaryRole = row.secondary_role ? String(row.secondary_role) : undefined
+  const roles = getAssignedRoles(role, storedSecondaryRole)
   return {
     id: String(row.id),
     nickname: String(row.username),
     password: String(row.password),
     role,
+    roles,
     createdAt: String(row.created_at),
     vkId: row.vk_id ? String(row.vk_id) : undefined,
     vkAvatar: row.vk_avatar && /^https?:\/\//.test(String(row.vk_avatar)) ? String(row.vk_avatar) : undefined,
     avatar: row.avatar && /^https?:\/\//.test(String(row.avatar)) ? String(row.avatar) : undefined,
     customAvatar: row.custom_avatar ? String(row.custom_avatar) : undefined,
-    secondaryRole:
-      row.secondary_role === "Тех. Администратор" || row.secondary_role === "РЖД"
-        ? (row.secondary_role as "Тех. Администратор" | "РЖД")
-        : undefined,
+    secondaryRole: storedSecondaryRole,
     reportTag: row.report_tag ? String(row.report_tag) : undefined,
     gender: row.gender === "female" ? "female" : "male",
     position: row.position_title ? String(row.position_title) : undefined,
@@ -162,6 +166,19 @@ export async function updateUser(
       body.rank = getRankFromRole(updates.role)
       body.avatar = getAvatarFromRole(updates.role)
       body.full_name = `[${updates.role}] ${updates.nickname ?? ""}`
+    }
+    if (updates.roles) {
+      const roles = [...new Set(updates.roles)]
+      const dominantRole = [...roles].sort((left, right) => getRankFromRole(right) - getRankFromRole(left))[0] ?? updates.role ?? "ЦдУД"
+      body.position = dominantRole
+      body.rank = getRankFromRole(dominantRole)
+      body.avatar = getAvatarFromRole(dominantRole)
+      body.full_name = `[${dominantRole}] ${updates.nickname ?? ""}`
+      body.secondary_role = JSON.stringify({
+        version: 1,
+        roles,
+        secondaryRole: updates.secondaryRole ?? null,
+      })
     }
     if ("vkId" in updates) {
       body.vk_id = updates.vkId || null
@@ -268,6 +285,7 @@ export async function getAllUsers(forceRefresh = false): Promise<User[]> {
 
 function getRankFromRole(role: UserRole): number {
   const rankMap: Record<UserRole, number> = {
+    Администратор: 8.5,
     Руководство: 9,
     Заместитель: 8,
     "Старший Состав": 7,
@@ -280,6 +298,7 @@ function getRankFromRole(role: UserRole): number {
 
 function getAvatarFromRole(role: UserRole): string {
   const avatarMap: Record<UserRole, string> = {
+    Администратор: "/avatars/management.png",
     Руководство: "/avatars/management.png",
     Заместитель: "/avatars/senior-staff.png",
     "Старший Состав": "/avatars/senior-staff.png",
@@ -291,7 +310,15 @@ function getAvatarFromRole(role: UserRole): string {
 }
 
 export function isTechAdmin(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Тех. Администратор" || secondaryRole === "Тех. Администратор"
+  return hasAssignedRole(role, secondaryRole, "Тех. Администратор")
+}
+
+export function getUserRoles(user: Pick<User, "role" | "roles" | "secondaryRole">): UserRole[] {
+  return user.roles?.length ? [...new Set([user.role, ...user.roles])] : getAssignedRoles(user.role, user.secondaryRole)
+}
+
+export function userHasRole(user: Pick<User, "role" | "roles" | "secondaryRole">, target: UserRole): boolean {
+  return getUserRoles(user).includes(target)
 }
 
 /**
@@ -306,28 +333,23 @@ export function getEffectiveReportTag(user: Pick<User, "role" | "position">): st
 }
 
 export function canManageAllRoles(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Руководство" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || isTechAdmin(role, secondaryRole)
 }
 
 export function canManageCdUDAndPTO(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Руководство" || role === "Заместитель" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || hasAssignedRole(role, secondaryRole, "Заместитель") || isTechAdmin(role, secondaryRole)
 }
 
 export function canChangeBetweenCdUDAndPTO(role: UserRole, secondaryRole?: string): boolean {
-  return (
-    role === "Руководство" ||
-    role === "Заместитель" ||
-    role === "Старший Состав" ||
-    isTechAdmin(role, secondaryRole)
-  )
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || hasAssignedRole(role, secondaryRole, "Заместитель") || hasAssignedRole(role, secondaryRole, "Старший Состав") || isTechAdmin(role, secondaryRole)
 }
 
 export function canSeePasswords(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Руководство" || role === "Заместитель" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || hasAssignedRole(role, secondaryRole, "Заместитель") || isTechAdmin(role, secondaryRole)
 }
 
 function isRZD(secondaryRole?: string): boolean {
-  return secondaryRole === "РЖД"
+  return getLegacySecondaryRole(secondaryRole) === "РЖД"
 }
 
 export function canAccessSection(sectionId: string, role: UserRole, secondaryRole?: string): boolean {
@@ -344,7 +366,7 @@ export function canAccessInterviews(_role: UserRole, _secondaryRole?: string): b
 
 export function canAccessMaintenance(role: UserRole, secondaryRole?: string): boolean {
   if (isTechAdmin(role, secondaryRole)) return true
-  return role === "ЦдУД" || role === "ПТО"
+  return hasAssignedRole(role, secondaryRole, "ЦдУД") || hasAssignedRole(role, secondaryRole, "ПТО")
 }
 
 export function canAccessReportGeneration(role: UserRole, secondaryRole?: string): boolean {
@@ -352,15 +374,15 @@ export function canAccessReportGeneration(role: UserRole, secondaryRole?: string
 }
 
 export function canAccessTrainSchedule(role: UserRole, secondaryRole?: string): boolean {
-  return role !== "ПТО" || isTechAdmin(role, secondaryRole)
+  return !hasAssignedRole(role, secondaryRole, "ПТО") || isTechAdmin(role, secondaryRole) || hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || hasAssignedRole(role, secondaryRole, "Заместитель") || hasAssignedRole(role, secondaryRole, "Старший Состав") || hasAssignedRole(role, secondaryRole, "ЦдУД")
 }
 
 export function canAccessRpBioCheck(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Руководство" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || isTechAdmin(role, secondaryRole)
 }
 
 export function canSeeLeadershipReport(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Руководство" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || isTechAdmin(role, secondaryRole)
 }
 
 export function canSeeReprimandReport(_role: UserRole, _secondaryRole?: string): boolean {
@@ -368,15 +390,15 @@ export function canSeeReprimandReport(_role: UserRole, _secondaryRole?: string):
 }
 
 export function canSeeCDUDReport(role: UserRole, secondaryRole?: string): boolean {
-  return role === "ЦдУД" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "ЦдУД") || isTechAdmin(role, secondaryRole)
 }
 
 export function canSeePTOReport(role: UserRole, secondaryRole?: string): boolean {
-  return role === "ПТО" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "ПТО") || isTechAdmin(role, secondaryRole)
 }
 
 export function canSeeSeniorStaffReport(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Старший Состав" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Старший Состав") || isTechAdmin(role, secondaryRole)
 }
 
 export function canAccessReportCompiler(role: UserRole, secondaryRole?: string): boolean {
@@ -396,11 +418,11 @@ export function canAccessGovWave(role: UserRole, secondaryRole?: string): boolea
 }
 
 export function canAccessGoogleSheets(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Руководство" || role === "Заместитель" || role === "Старший Состав" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || hasAssignedRole(role, secondaryRole, "Заместитель") || hasAssignedRole(role, secondaryRole, "Старший Состав") || isTechAdmin(role, secondaryRole)
 }
 
 export function canAccessBugReport(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Тех. Администратор" || secondaryRole === "Тех. Администратор"
+  return isTechAdmin(role, secondaryRole)
 }
 
 export function canAccessAnnouncements(role: UserRole, secondaryRole?: string): boolean {
@@ -408,11 +430,11 @@ export function canAccessAnnouncements(role: UserRole, secondaryRole?: string): 
 }
 
 export function canPostAsFaction(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Руководство" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || isTechAdmin(role, secondaryRole)
 }
 
 export function canManageTrainDB(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Руководство" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || isTechAdmin(role, secondaryRole)
 }
 
 export function canClaimShift(_role: UserRole, _secondaryRole?: string): boolean {
@@ -424,7 +446,7 @@ export function canDeleteOwnShift(_role: UserRole, _secondaryRole?: string): boo
 }
 
 export function canDeleteAnyShift(role: UserRole, secondaryRole?: string): boolean {
-  return role === "Руководство" || role === "Заместитель" || isTechAdmin(role, secondaryRole)
+  return hasAssignedRole(role, secondaryRole, "Руководство") || hasAssignedRole(role, secondaryRole, "Администратор") || hasAssignedRole(role, secondaryRole, "Заместитель") || isTechAdmin(role, secondaryRole)
 }
 
 /** @deprecated используйте sortUsersByRole */

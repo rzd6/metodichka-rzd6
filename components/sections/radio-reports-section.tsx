@@ -15,7 +15,7 @@ import type { UserGender } from "@/data/roles"
 
 interface RadioReportsSectionProps {
   userRole?: UserRole
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
 }
 
 export function RadioReportsSection({ userRole, secondaryRole }: RadioReportsSectionProps) {

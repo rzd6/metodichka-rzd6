@@ -27,7 +27,7 @@ import { CustomSectionView } from "./custom-section-view"
 import { getCustomSections, type CustomSection } from "@/data/custom-sections"
 import type { UserRole } from "@/data/users"
 import { BugReportButton } from "@/components/bug-report-button"
-import { canAccessReportGeneration, canAccessRpBioCheck } from "@/data/users"
+import { canAccessBugReport, canAccessReportGeneration, canAccessRpBioCheck } from "@/data/users"
 
 const SECTION_LABELS: Record<string, string> = {
   contents: "Содержание",
@@ -59,7 +59,7 @@ interface ContentSectionProps {
   userRole?: UserRole
   userNickname?: string
   userReportTag?: string
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
 }
 
 function SectionWrapper({ activeSection, children }: { activeSection: string; children: React.ReactNode }) {
@@ -176,8 +176,8 @@ export function ContentSection({ activeSection, onSectionChange, userRole, userN
         return <MiniTasksSection userReportTag={userReportTag} />
       case "rp-bio-check":
         return canAccessRpBioCheck(userRole || "ЦдУД", secondaryRole) ? <RpBioCheckSection /> : null
-      case "bug-report":
-        return <BugReportSection />
+  case "bug-report":
+    return canAccessBugReport(userRole || "ЦдУД", secondaryRole) ? <BugReportSection /> : null
       default:
         // Non-builtin ID: show skeleton while loading, "not found" after load
         if (!isBuiltin) {
@@ -200,7 +200,7 @@ export function ContentSection({ activeSection, onSectionChange, userRole, userN
     }
   })()
 
-  const showBugReport = activeSection !== "admin" && activeSection !== "bug-report"
+  const showBugReport = activeSection !== "admin" && activeSection !== "bug-report" && canAccessBugReport(userRole || "ЦдУД", secondaryRole)
   return (
     <SectionWrapper activeSection={activeSection}>
       <div className="relative">

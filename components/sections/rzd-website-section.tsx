@@ -152,7 +152,7 @@ function AutoIframe({ src }: { src: string }) {
 interface RZDWebsiteSectionProps {
   userRole: UserRole
   userNickname?: string
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
 }
 
 const ALL_ROLES: UserRole[] = ["Руководство", "Тех. Администратор", "Заместитель", "Старший Состав", "ЦдУД", "ПТО"]
