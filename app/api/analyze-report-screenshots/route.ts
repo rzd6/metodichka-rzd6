@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { groq } from "@ai-sdk/groq"
+import { google } from "@ai-sdk/google"
 import { generateText, Output } from "ai"
 import { z } from "zod"
 
@@ -9,6 +9,8 @@ export const maxDuration = 120
 const MAX_SCREENSHOTS = 3
 const MAX_FILE_BYTES = 3.5 * 1024 * 1024
 const MAX_TOTAL_BYTES = 3.5 * 1024 * 1024
+const GEMINI_MODEL_ORDER = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"] as const
+const GEMINI_FALLBACK_DELAY_MS = 1_750
 const ACTIVITY_TYPES = [
   "Лекция",
   "Лекция про объекты железной дороги",
@@ -36,6 +38,7 @@ const analysisSchema = z.object({
     capturedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
     capturedTime: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
     hudTimeVisible: z.boolean(),
+    chatTimestampVisible: z.boolean(),
     serverSignatureVisible: z.boolean(),
     serverSignatureText: z.string().trim().max(120).nullable(),
     requiredChatPhraseVisible: z.boolean(),
@@ -69,6 +72,24 @@ function readFilenameTimestamp(filename: string) {
   const match = filename.match(/(20\d{2})[-_.](\d{2})[-_.](\d{2})[ T_-](\d{2})[-_.](\d{2})/)
   if (!match) return { date: null, time: null }
   return { date: `${match[1]}-${match[2]}-${match[3]}`, time: `${match[4]}:${match[5]}` }
+}
+
+function getProviderStatus(error: unknown) {
+  const pending: unknown[] = [error]
+  const visited = new Set<object>()
+
+  while (pending.length > 0) {
+    const current = pending.pop()
+    if (typeof current !== "object" || current === null || visited.has(current)) continue
+    visited.add(current)
+
+    const details = current as Record<string, unknown>
+    if (typeof details.statusCode === "number") return details.statusCode
+    pending.push(details.cause, details.lastError)
+    if (Array.isArray(details.errors)) pending.push(...details.errors)
+  }
+
+  return undefined
 }
 
 export async function POST(request: NextRequest) {
@@ -130,7 +151,8 @@ export async function POST(request: NextRequest) {
       "Восстанови порядок сообщений игрового чата по времени и выбери последнюю по хронологии активность. Не выбирай старое занятие только потому, что его название/тема снова упомянуты в более поздних сообщениях, и не считай постороннюю реплику или текст самой лекции новым названием активности. Для типа и названия используй последнее читаемое объявление/заголовок активности (например, «сейчас будет лекция Машинист»); последующая общая фраза завершения подтверждает конец этого же занятия, но не заменяет его название. Если в чате есть несколько активностей, игнорируй все более ранние активности. В chatExcerpt дословно верни самое позднее читаемое сообщение, которое надёжно идентифицирует выбранную активность; если объявление не видно — последнюю содержательную реплику выбранной активности. Не выдумывай текст.",
       "На каждом кадре распознавай ровно одну последнюю активность, подтверждённую последним сообщением; соседние кадры одной активности должны группироваться по одинаковой теме. Для лекции и тренировки требуется 2 кадра: начало и завершение; для мероприятия — 3 кадра: начало, средний кадр с фиолетовыми отыгровками и завершение. Учитывай, что изображения могут прийти разными партиями.",
       "Проверь серверную подпись в правом нижнем углу изображения отдельно от HUD: внимательно осмотри именно этот угол, включая мелкую или малоконтрастную надпись. Верни точный видимый текст в serverSignatureText, если он читается, и тогда serverSignatureVisible=true. Если надпись там есть, но текст разобрать нельзя, serverSignatureVisible=false и добавь в issues, что подпись неразборчива. Не ставь false только потому, что подпись мелкая; не угадывай текст.",
-      "Для времени/даты проверь HUD и игровое изображение отдельно. Чат расположен слева и может быть мелким; извлекай только последнее сообщение из чата.",
+      "Для подтверждения даты и времени используй один из двух источников: показание над HUD или сообщение команды /timestamp в чате; результат /timestamp обычно выделен розово-красным цветом. Если виден любой из этих источников, установи соответствующий флаг hudTimeVisible или chatTimestampVisible в true и извлеки время/дату. Если ни один источник не читается, оба флага false. Не считай текст из других сообщений подтверждением времени.",
+      "Чат расположен слева и может быть мелким; извлекай только последнее сообщение, которое определяет активность, в chatExcerpt.",
       "Определи дату и время активности по изображению и имени файла. Если видно только время, но нельзя надёжно понять дату, верни capturedDate=null. Дата в имени файла может быть надёжной, если она явно записана в формате YYYY-MM-DD. Не считай дату создания файла подтверждением даты, если это не отражает имя скриншота.",
       "Сгруппируй кадры одного и того же занятия/мероприятия вместе. Разные занятия или разные события должны иметь разные groupId, даже если у них один тип активности. Назначь кадрам одной группы последовательные shotNumber по времени. Для лекции и тренировки ожидается 2 скриншота, для мероприятия — 3; для остальных типов указывай expectedShots только если количество однозначно задано правилами/контекстом, иначе null.",
       "Выбери один точный activityType из списка: " + ACTIVITY_TYPES.join("; ") + ". Для лекции отдельно проверь фразу начала и название: requiredChatPhraseVisible=true только при явной фразе начала; если она отсутствует, поставь false, но всё равно запиши точное название лекции в activityTitle, если оно читается в чате. Одинаковое название повторяй на всех кадрах этой лекции, даже если на одном кадре читается только продолжение текста; если название есть на другом кадре той же группы, не возвращай заглушку. Если название неразборчиво или отсутствует на всех кадрах группы, используй activityTitle=\"Название лекции не найдено\" и добавь это в issues. Не угадывай и не подменяй названием описание сцены. Для других занятий activityTitle — короткое точное название из чата или изображения, без догадок.",
@@ -140,22 +162,46 @@ export async function POST(request: NextRequest) {
       "Файлы: " + attachments.map((item) => `${item.index}: ${item.filename}; дата/время из имени: ${item.filenameTime.date ?? "нет"} ${item.filenameTime.time ?? ""}`).join("\n"),
     ].join("\n\n")
 
-    const result = await generateText({
-      model: groq("qwen/qwen3.8-27b"),
+    const generationOptions = {
       output: Output.object({ schema: analysisSchema }),
       messages: [{
-        role: "user",
+        role: "user" as const,
         content: [
-          { type: "text", text: prompt },
+          { type: "text" as const, text: prompt },
           ...attachments.flatMap((item) => [
             { type: "text" as const, text: `Изображение ${item.index}: ${item.filename}` },
             { type: "file" as const, data: item.data, mediaType: item.mediaType },
           ]),
         ],
       }],
-      maxRetries: 1,
+      maxRetries: 0,
       abortSignal: AbortSignal.timeout(105_000),
-    })
+    }
+    const result = await (async () => {
+      let lastError: unknown
+
+      for (const [index, modelId] of GEMINI_MODEL_ORDER.entries()) {
+        try {
+          return await generateText({ model: google(modelId), ...generationOptions })
+        } catch (error) {
+          const status = getProviderStatus(error)
+          if (status !== 429 && status !== 503) throw error
+          lastError = error
+
+          const nextModel = GEMINI_MODEL_ORDER[index + 1]
+          if (!nextModel) throw error
+
+          console.warn("[api/analyze-report-screenshots] Gemini model unavailable; switching models", {
+            modelId,
+            nextModel,
+            status,
+          })
+          await new Promise((resolve) => setTimeout(resolve, GEMINI_FALLBACK_DELAY_MS))
+        }
+      }
+
+      throw lastError
+    })()
 
     const checked = new Set<number>()
     const uniqueItems = result.output.screenshots.filter((item) => {
@@ -199,32 +245,34 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("[api/analyze-report-screenshots] analysis failed", error)
 
-    const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined
-    const providerStatus = [error, cause].find(
-      (value): value is { statusCode: number } =>
-        typeof value === "object" && value !== null && "statusCode" in value && typeof value.statusCode === "number",
-    )?.statusCode
+    const providerStatus = getProviderStatus(error)
 
     if (providerStatus === 429) {
       return NextResponse.json(
-        { error: "Groq временно ограничил частоту запросов. Повторяю автоматически; если лимит сохранится, попробуйте позже." },
+        { error: "Google Gemini временно ограничил частоту запросов. Попробуйте отправить изображения позже." },
         { status: 429 },
       )
     }
+    if (providerStatus === 503) {
+      return NextResponse.json(
+        { error: "Модели Google Gemini сейчас перегружены. Попробуйте отправить изображения позже." },
+        { status: 503 },
+      )
+    }
     if (providerStatus === 401 || providerStatus === 403) {
-      return NextResponse.json({ error: "Groq отклонил запрос. Проверьте настройки GROQ_API_KEY и доступ ключа к модели." }, { status: 503 })
+      return NextResponse.json({ error: "Google отклонил запрос. Проверьте GOOGLE_GENERATIVE_AI_API_KEY и доступ аккаунта к Gemini API." }, { status: 503 })
     }
     if (providerStatus === 404) {
-      return NextResponse.json({ error: "Выбранная модель не найдена или недоступна в Groq. Проверьте список моделей аккаунта." }, { status: 503 })
+      return NextResponse.json({ error: "Модель Gemini не найдена или недоступна в Google AI API." }, { status: 503 })
     }
     if (providerStatus === 400) {
       const message = error instanceof Error ? error.message.toLowerCase() : ""
       if (message.includes("at least 32 pixels")) {
         return NextResponse.json({ error: "Изображение слишком маленькое для анализа: минимальный размер — 32 × 32 пикселя." }, { status: 422 })
       }
-      return NextResponse.json({ error: "Groq отклонил изображение или формат запроса. Проверьте файл и попробуйте ещё раз." }, { status: 422 })
+      return NextResponse.json({ error: "Gemini отклонил изображение или формат запроса. Проверьте файл и попробуйте ещё раз." }, { status: 422 })
     }
 
-    return NextResponse.json({ error: "Groq не смог проверить эту партию изображений. Попробуйте позже." }, { status: 502 })
+    return NextResponse.json({ error: "Gemini не смог проверить эту партию изображений. Попробуйте позже." }, { status: 502 })
   }
 }

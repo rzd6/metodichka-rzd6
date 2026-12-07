@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { google } from "googleapis"
 import { GoogleAuth } from "google-auth-library"
 import { getSupabaseServer } from "@/lib/supabase-server"
+import { getAssignedRoles, normalizeStoredRole } from "@/data/roles"
 
 const SPREADSHEET_ID = "1CnTpA7Xj7T5Tsofw_oq9S9FldU_AnOd_oiGMLPigEEg"
 const DEV_NICKNAME = "v0_dev_rzd"
@@ -359,7 +360,7 @@ export async function GET() {
       } else {
         // ── Existing account ─────────────────────────────────────────────────
         // Skip Тех. Администратор — never overwrite their data from the sheet
-        if (existing.secondary_role === "Тех. Администратор" || existing.position_title === "Тех. Администратор") {
+        if (getAssignedRoles(normalizeStoredRole(String(existing.position ?? "")), existing.secondary_role ?? undefined).includes("Тех. Администратор") || existing.position_title === "Тех. Администратор") {
           stats.skipped++
           continue
         }
@@ -395,7 +396,7 @@ export async function GET() {
 
     for (const [nickname, dbUser] of dbByNickname.entries()) {
       if (nickname === DEV_NICKNAME) continue
-      if (dbUser.secondary_role === "Тех. Администратор" || dbUser.position_title === "Тех. Администратор") continue
+      if (getAssignedRoles(normalizeStoredRole(String(dbUser.position ?? "")), dbUser.secondary_role ?? undefined).includes("Тех. Администратор") || dbUser.position_title === "Тех. Администратор") continue
 
       if (!sheetNicknames.has(nickname)) {
         const absentSince: string | null = dbUser.absent_since ?? null

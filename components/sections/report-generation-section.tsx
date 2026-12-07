@@ -45,7 +45,7 @@ import {
   allPositions,
   type Position,
 } from "@/data/positions"
-import { getAllUsers } from "@/data/users"
+import { getAllUsers, getUserRoles, type UserRole } from "@/data/users"
 import { getThemeColor } from "@/lib/theme-utils" // Import centralized utility
 
 type ReportType = "weekly" | "pto" | "cdud" | "warning" | "leader"
@@ -76,6 +76,7 @@ type ScreenshotAnalysisItem = {
   capturedTime: string | null
   isCurrentWeek: boolean | null
   hudTimeVisible: boolean
+  chatTimestampVisible: boolean
   serverSignatureVisible: boolean
   serverSignatureText: string | null
   requiredChatPhraseVisible: boolean
@@ -101,6 +102,8 @@ type ScreenshotAnalysis = {
   week: { start: string; end: string }
   screenshots: ScreenshotAnalysisItem[]
   groups: ScreenshotAnalysisGroup[]
+  failedBatches?: string[]
+  unprocessedFiles?: File[]
 }
 
 interface WorkEntry {
@@ -110,6 +113,9 @@ interface WorkEntry {
   folderUrl: string | string[] // Can be single URL or array of URLs
   uploadDate: string
   filesCount: number
+  uploadedOn?: string
+  screenshotDates?: string[]
+  reviewFlags?: string[]
 }
 
 interface GlobalWorkEntry extends WorkEntry {
@@ -187,6 +193,97 @@ interface StaffEvaluation {
   nickname: string
   role: string
   evaluation: string
+}
+
+function parseReportDate(value: string | null | undefined): string | null {
+  if (!value) return null
+  const isoDate = value.match(/^(\d{4}-\d{2}-\d{2})/)
+  if (isoDate) return isoDate[1]
+  const localizedDate = value.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/)
+  if (!localizedDate) return null
+  return `${localizedDate[3]}-${localizedDate[2].padStart(2, "0")}-${localizedDate[1].padStart(2, "0")}`
+}
+
+function getMoscowDate(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Moscow",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date)
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+  return `${values.year}-${values.month}-${values.day}`
+}
+
+function isWithinReportPeriod(date: string | null, start: string, end: string): boolean {
+  return Boolean(date && date >= start && date <= end)
+}
+
+function getScreenshotReviewFlags(
+  screenshots: ScreenshotAnalysisItem[],
+  expectedShots: number | null,
+  week: { start: string; end: string },
+): string[] {
+  const flags: string[] = []
+  if (screenshots.some((item) => !item.capturedDate || !item.capturedTime || (!item.hudTimeVisible && !item.chatTimestampVisible))) {
+    flags.push("Не удалось найти дату и время над HUD или /timestamp в чате")
+  }
+  if (screenshots.some((item) => item.capturedDate && !isWithinReportPeriod(item.capturedDate, week.start, week.end))) {
+    flags.push("Дата скриншота вне недели отчёта")
+  }
+  if (screenshots.some((item) => !item.serverSignatureVisible)) {
+    flags.push("Не удалось проверить подпись сервера")
+  }
+  if (screenshots.some((item) => item.activityType.toLowerCase().startsWith("лекц") && !item.requiredChatPhraseVisible)) {
+    flags.push("Не подтверждена фраза начала лекции")
+  }
+  if (screenshots.some((item) => /^название лекции не найдено$/i.test(item.activityTitle.trim()))) {
+    flags.push("Не удалось определить название лекции")
+  }
+  if (expectedShots !== null && screenshots.length !== expectedShots) {
+    flags.push(`Кадров: ${screenshots.length} из ${expectedShots}`)
+  }
+  if (screenshots.some((item) => item.issues.some((issue) => /неувер|неразбор|нечитаем/i.test(issue)))) {
+    flags.push("Распознавание требует ручной проверки")
+  }
+  return [...new Set(flags)]
+}
+
+function getEntryUploadDate(entry: WorkEntry): string | null {
+  return parseReportDate(entry.uploadedOn) ?? parseReportDate(entry.uploadDate)
+}
+
+function hasScreenshotDatesInPeriod(entry: WorkEntry, start: string, end: string): boolean {
+  const dates = (entry.screenshotDates ?? []).map(parseReportDate).filter((date): date is string => Boolean(date))
+  return dates.length === entry.filesCount && dates.length > 0 && dates.every((date) => isWithinReportPeriod(date, start, end))
+}
+
+function getEntryReviewFlags(entry: WorkEntry, start: string, end: string): string[] {
+  const flags = [...(entry.reviewFlags ?? [])]
+  const dates = (entry.screenshotDates ?? []).map(parseReportDate).filter((date): date is string => Boolean(date))
+  if (dates.length !== entry.filesCount || dates.length === 0) {
+    if (!flags.some((flag) => /дат.*скриншот|дату и время/i.test(flag))) {
+      flags.push("Дата скриншота не подтверждена")
+    }
+  } else if (
+    dates.some((date) => !isWithinReportPeriod(date, start, end)) &&
+    !flags.some((flag) => /дата скриншота вне/i.test(flag))
+  ) {
+    flags.push("Дата скриншота вне периода отчёта")
+  }
+  return [...new Set(flags)]
+}
+
+function getSafeFolderUrls(folderUrl: string | string[]): string[] {
+  const allowedHosts = ["drive.google.com", "docs.google.com", "disk.yandex.ru", "disk.yandex.com", "yadi.sk"]
+  return (Array.isArray(folderUrl) ? folderUrl : [folderUrl]).filter((value) => {
+    try {
+      const url = new URL(value)
+      return url.protocol === "https:" && allowedHosts.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))
+    } catch {
+      return false
+    }
+  })
 }
 
 interface ActivityCount {
@@ -547,6 +644,7 @@ export function ReportGenerationSection() {
   const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const [previewUrls, setPreviewUrls] = useState<string[]>([])
   const [screenshotAnalysis, setScreenshotAnalysis] = useState<ScreenshotAnalysis | null>(null)
+  const [selectedScreenshotGroup, setSelectedScreenshotGroup] = useState<ScreenshotAnalysisGroup | null>(null)
   const [isAnalyzingScreenshots, setIsAnalyzingScreenshots] = useState(false)
   const [analysisProgress, setAnalysisProgress] = useState<{ completed: number; total: number } | null>(null)
   const [isUploadingAnalyzedGroups, setIsUploadingAnalyzedGroups] = useState(false)
@@ -567,6 +665,22 @@ export function ReportGenerationSection() {
   const [previewPosition, setPreviewPosition] = useState("")
   const previewPositionRef = useRef("")
   const hydratedReportDataRef = useRef(false)
+  const reportPeriod = {
+    start: parseReportDate(leaderReportData.dateFrom) ?? "",
+    end: parseReportDate(leaderReportData.dateTo) ?? "",
+  }
+  const hasReportPeriod = Boolean(reportPeriod.start && reportPeriod.end && reportPeriod.start <= reportPeriod.end)
+  const globalEntriesUploadedInPeriod = hasReportPeriod
+    ? leaderReportData.globalWeeklyEntries.filter((entry) =>
+        isWithinReportPeriod(getEntryUploadDate(entry), reportPeriod.start, reportPeriod.end),
+      )
+    : []
+  const globalEntriesForLeaderReport = globalEntriesUploadedInPeriod.filter((entry) =>
+    hasScreenshotDatesInPeriod(entry, reportPeriod.start, reportPeriod.end),
+  )
+  const globalEntriesExcludedForDates = globalEntriesUploadedInPeriod.filter(
+    (entry) => !hasScreenshotDatesInPeriod(entry, reportPeriod.start, reportPeriod.end),
+  )
 
   const MAX_FILE_SIZE = 15 * 1024 * 1024
   const MAX_BATCH_SIZE = 3.5 * 1024 * 1024 // Leave room for multipart/form-data overhead on hosted runtimes
@@ -587,6 +701,9 @@ export function ReportGenerationSection() {
             folderUrl: entry.folderUrl || "",
             uploadDate: entry.uploadDate || new Date().toLocaleDateString("ru-RU"),
             filesCount: entry.filesCount || 1,
+            uploadedOn: entry.uploadedOn || undefined,
+            screenshotDates: Array.isArray(entry.screenshotDates) ? entry.screenshotDates : [],
+            reviewFlags: Array.isArray(entry.reviewFlags) ? entry.reviewFlags : [],
           }))
         } else {
           parsed.workEntries = [] // Ensure workEntries is an array
@@ -771,6 +888,7 @@ export function ReportGenerationSection() {
 
   const processFiles = (files: File[], target: typeof currentUploadTarget = currentUploadTarget) => {
     setScreenshotAnalysis(null)
+    setSelectedScreenshotGroup(null)
     setPendingFiles(files)
     setEntryTitle("")
     setActivityType("")
@@ -779,7 +897,7 @@ export function ReportGenerationSection() {
     const isScreenshotBatch = target === "weekly" && files.length > 0 && files.every((file) => file.type.startsWith("image/"))
     setShowTitleDialog(true)
     if (isScreenshotBatch) {
-      void analyzeScreenshots(files, target, true)
+      void analyzeScreenshots(files)
     }
   }
 
@@ -868,11 +986,9 @@ export function ReportGenerationSection() {
     return batches
   }
 
-  const analyzeScreenshots = async (
-    filesToAnalyze: File[] = pendingFiles,
-    target: typeof currentUploadTarget = currentUploadTarget,
-    uploadAutomatically = false,
-  ) => {
+  const analyzeScreenshots = async (filesToAnalyze: File[] = pendingFiles) => {
+    setScreenshotAnalysis(null)
+    setSelectedScreenshotGroup(null)
     const imageFiles = filesToAnalyze.filter((file) => file.type.startsWith("image/"))
     if (imageFiles.length === 0) {
       toast({ title: "Нет изображений", description: "Для AI-проверки добавьте скриншоты в формате изображения.", variant: "destructive" })
@@ -906,42 +1022,36 @@ export function ReportGenerationSection() {
       setAnalysisProgress({ completed: 0, total: batches.length })
 
       let completedBatches = 0
-      for (let batchOffset = 0; batchOffset < batches.length; batchOffset += 2) {
-        const batchResults = await Promise.all(
-          batches.slice(batchOffset, batchOffset + 2).map(async (batch, relativeIndex) => {
-            const batchIndex = batchOffset + relativeIndex
-            const formData = new FormData()
-            batch.files.forEach((file) => formData.append("screenshots", file, file.name))
+      const failedBatches: string[] = []
+      for (const [batchIndex, batch] of batches.entries()) {
+        try {
+          const formData = new FormData()
+          batch.files.forEach((file) => formData.append("screenshots", file, file.name))
 
-            let response: Response | null = null
-            let result: any = {}
-            for (let attempt = 0; attempt < 3; attempt += 1) {
-              try {
-                response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
-              } catch (error) {
-                throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${error instanceof Error ? error.message : "ошибка соединения"}`)
-              }
-              result = await response.json().catch(() => ({}))
-              if (response.status !== 429 || attempt === 2) break
-              await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500))
+          let response: Response | null = null
+          let result: any = {}
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            try {
+              response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
+            } catch (error) {
+              if (attempt === 2) throw error
+              await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1200))
+              continue
             }
+            result = await response.json().catch(() => ({}))
+            if (![429, 503].includes(response.status) || attempt === 2) break
+            await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1800))
+          }
 
-            if (!response?.ok) {
-              throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ${result.error || "не удалось проверить изображения"}`)
-            }
+          if (!response?.ok) {
+            throw new Error(result.error || `HTTP ${response?.status ?? "ошибка соединения"}`)
+          }
 
-            const batchScreenshots: Omit<ScreenshotAnalysisItem, "file">[] = result.screenshots ?? []
-            if (batchScreenshots.length !== batch.files.length) {
-              throw new Error(`Пакет ${batchIndex + 1}/${batches.length}: ИИ вернул не все изображения.`)
-            }
+          const batchScreenshots: Omit<ScreenshotAnalysisItem, "file">[] = result.screenshots ?? []
+          if (batchScreenshots.length !== batch.files.length) {
+            throw new Error("ИИ вернул не все изображения в пакете.")
+          }
 
-            completedBatches += 1
-            setAnalysisProgress({ completed: completedBatches, total: batches.length })
-            return { batch, batchIndex, batchScreenshots, result }
-          }),
-        )
-
-        for (const { batch, batchIndex, batchScreenshots, result } of batchResults) {
           for (const item of batchScreenshots) {
             const index = batch.startIndex + item.index
             const groupId = `batch-${batchIndex}-${item.groupId}`
@@ -953,15 +1063,17 @@ export function ReportGenerationSection() {
               screenshotByIndex.set(index, { ...item, index, groupId, file: imageFiles[index] })
             }
           }
-
           analysisWeek ??= result.week
+        } catch (error) {
+          failedBatches.push(`Пакет ${batchIndex + 1}: ${error instanceof Error ? error.message : "ошибка анализа"}`)
+        } finally {
+          completedBatches += 1
+          setAnalysisProgress({ completed: completedBatches, total: batches.length })
         }
       }
 
-      if (!analysisWeek) throw new Error("Не удалось получить период отчёта из ответа ИИ.")
-
-      if (screenshotByIndex.size !== imageFiles.length) {
-        throw new Error(`Обработано изображений: ${screenshotByIndex.size} из ${imageFiles.length}. Попробуйте повторить проверку.`)
+      if (!analysisWeek || screenshotByIndex.size === 0) {
+        throw new Error(failedBatches.join("; ") || "Не удалось получить период отчёта из ответа ИИ.")
       }
 
       const mergedScreenshots = [...screenshotByIndex.entries()].map(([index, item]) => ({
@@ -1040,15 +1152,18 @@ export function ReportGenerationSection() {
         const rightTime = right.screenshots[0]?.capturedTime ?? "99:99"
         return `${leftDate}T${leftTime}`.localeCompare(`${rightDate}T${rightTime}`)
       })
-      const orderedFiles = screenshots.map((item) => item.file)
-      const otherFiles = filesToAnalyze.filter((file) => !file.type.startsWith("image/"))
-      setPendingFiles([...orderedFiles, ...otherFiles])
-      setScreenshotAnalysis({ week: analysisWeek, screenshots, groups })
-      if (uploadAutomatically && target === "weekly") {
-        await uploadScreenshotGroups(groups, target)
+      const analyzedFiles = new Set(screenshots.map((item) => item.file))
+      const unprocessedImages = imageFiles.filter((file) => !analyzedFiles.has(file))
+      setPendingFiles(filesToAnalyze)
+      setScreenshotAnalysis({ week: analysisWeek, screenshots, groups, failedBatches, unprocessedFiles: unprocessedImages })
+      if (failedBatches.length > 0 || unprocessedImages.length > 0) {
+        toast({
+          title: "Анализ выполнен частично",
+          description: `Готовы группы для ${screenshots.length} из ${imageFiles.length} скриншотов. Неразобранные файлы сохранены — можно повторить проверку.`,
+          variant: "destructive",
+        })
       }
     } catch (error) {
-      if (uploadAutomatically) setShowTitleDialog(true)
       toast({
         title: "Не удалось проверить скриншоты",
         description: error instanceof Error ? error.message : "Попробуйте отправить меньше изображений.",
@@ -1061,6 +1176,7 @@ export function ReportGenerationSection() {
   }
 
   const selectScreenshotGroup = (group: ScreenshotAnalysisGroup) => {
+    setSelectedScreenshotGroup(group)
     setPendingFiles(group.screenshots.map((item) => item.file))
     if (currentUploadTarget !== "pto" && currentUploadTarget !== "cdud" && currentUploadTarget !== "leader-pto" && currentUploadTarget !== "leader-cdud") {
       setEntryTitle(group.activityTitle)
@@ -1068,7 +1184,11 @@ export function ReportGenerationSection() {
     }
   }
 
-  const uploadScreenshotGroups = async (groups: ScreenshotAnalysisGroup[], target: typeof currentUploadTarget) => {
+  const uploadScreenshotGroups = async (
+    groups: ScreenshotAnalysisGroup[],
+    target: typeof currentUploadTarget,
+    week: { start: string; end: string },
+  ) => {
     setIsUploadingAnalyzedGroups(true)
     let uploadedGroups = 0
     for (const group of groups) {
@@ -1077,26 +1197,30 @@ export function ReportGenerationSection() {
         activityType: group.activityType,
         keepDialogOpen: true,
         silent: true,
+        screenshotDates: group.screenshots.map((item) => item.capturedDate).filter((date): date is string => Boolean(date)),
+        reviewFlags: getScreenshotReviewFlags(group.screenshots, group.expectedShots, week),
       })
       if (uploaded) uploadedGroups += 1
     }
     setIsUploadingAnalyzedGroups(false)
-    setShowTitleDialog(false)
-    setPendingFiles([])
+    const unprocessedImages = screenshotAnalysis?.unprocessedFiles ?? []
+    setPendingFiles(unprocessedImages)
+    setScreenshotAnalysis(null)
+    setSelectedScreenshotGroup(null)
     setEntryTitle("")
     setActivityType("")
     setCustomActivityType("")
-    setScreenshotAnalysis(null)
+    if (unprocessedImages.length === 0) setShowTitleDialog(false)
     toast({
-      title: uploadedGroups === groups.length ? "Группы загружены" : "Загрузка завершена частично",
-      description: `Загружено групп: ${uploadedGroups} из ${groups.length}.`,
-      variant: uploadedGroups === groups.length ? "default" : "destructive",
+      title: uploadedGroups === groups.length ? "Группы загружены" : uploadedGroups === 0 ? "Не удалось загрузить группы" : "Загрузка завершена частично",
+      description: `${uploadedGroups < groups.length ? `Не удалось загрузить групп: ${groups.length - uploadedGroups}. ` : ""}${unprocessedImages.length > 0 ? `Загружено групп: ${uploadedGroups} из ${groups.length}. Осталось скриншотов: ${unprocessedImages.length}.` : `Загружено групп: ${uploadedGroups} из ${groups.length}.`}`,
+      variant: uploadedGroups === groups.length && unprocessedImages.length === 0 ? "default" : "destructive",
     })
   }
 
   const uploadAllScreenshotGroups = async () => {
     if (!screenshotAnalysis || currentUploadTarget !== "weekly") return
-    await uploadScreenshotGroups(screenshotAnalysis.groups, "weekly")
+    await uploadScreenshotGroups(screenshotAnalysis.groups, "weekly", screenshotAnalysis.week)
   }
 
   const splitFilesIntoBatches = (files: File[]): File[][] => {
@@ -1172,7 +1296,14 @@ export function ReportGenerationSection() {
   const addEntry = async (
     files: File[],
     target: typeof currentUploadTarget = currentUploadTarget,
-    overrides?: { title?: string; activityType?: string; keepDialogOpen?: boolean; silent?: boolean },
+        overrides?: {
+          title?: string
+          activityType?: string
+          keepDialogOpen?: boolean
+          silent?: boolean
+          screenshotDates?: string[]
+          reviewFlags?: string[]
+        },
   ): Promise<boolean> => {
     const finalTitle = (overrides?.title ?? entryTitle).trim()
     const finalActivityType = overrides?.activityType ?? (
@@ -1240,14 +1371,18 @@ export function ReportGenerationSection() {
     setUploadingFileIndexes(new Set(files.map((_, index) => index)))
     try {
       const folderUrls = await uploadToDrive(files, target, finalTitle, finalActivityType)
+      const uploadedAt = new Date()
       const newEntry: WorkEntry = {
-          id: `${Date.now()}`,
-          title: finalTitle,
-          activityType: finalActivityType,
-          folderUrl: folderUrls.length === 1 ? folderUrls[0] : folderUrls,
-          uploadDate: new Date().toLocaleDateString("ru-RU"),
-          filesCount: files.length,
-        }
+        id: `${Date.now()}`,
+        title: finalTitle,
+        activityType: finalActivityType,
+        folderUrl: folderUrls.length === 1 ? folderUrls[0] : folderUrls,
+        uploadDate: uploadedAt.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" }),
+        uploadedOn: getMoscowDate(uploadedAt),
+        screenshotDates: overrides?.screenshotDates ?? [],
+        reviewFlags: overrides?.reviewFlags ?? (target === "weekly" ? ["AI-проверка не выполнена"] : []),
+        filesCount: files.length,
+      }
 
 
         switch (target) {
@@ -1341,6 +1476,8 @@ export function ReportGenerationSection() {
           setActivityType("")
           setCustomActivityType("")
           setNickname("")
+          setSelectedScreenshotGroup(null)
+          setScreenshotAnalysis(null)
         }
       return true
     } catch (error) {
@@ -1545,6 +1682,25 @@ export function ReportGenerationSection() {
     report += `Остаток: ${leaderReportData.penaltyBalance}\n\n`
 
     report += `9. ЛЕКЦИИ, ТРЕНИРОВКИ, МЕРОПРИЯТИЯ\n`
+    if (globalEntriesForLeaderReport.length > 0) {
+      report += `Глобальная активность за период:\n`
+      globalEntriesForLeaderReport.forEach((entry, index) => {
+        const screenshotDates = entry.screenshotDates?.map(parseReportDate).filter(Boolean).join(", ") || "дата не подтверждена"
+        const reviewFlags = getEntryReviewFlags(entry, reportPeriod.start, reportPeriod.end)
+        report += `${index + 1}. ${entry.activityType} — ${entry.title} (${entry.userNickname}; скриншоты: ${screenshotDates}) — ${formatFolderUrls(entry.folderUrl)}`
+        if (reviewFlags.length > 0) report += ` — ПЕРЕПРОВЕРИТЬ: ${reviewFlags.join("; ")}`
+        report += `\n`
+      })
+      report += `\n`
+    }
+    if (globalEntriesExcludedForDates.length > 0) {
+      report += `Не включено в активность периода — ПЕРЕПРОВЕРИТЬ даты скриншотов:\n`
+      globalEntriesExcludedForDates.forEach((entry, index) => {
+        const reviewFlags = getEntryReviewFlags(entry, reportPeriod.start, reportPeriod.end)
+        report += `${index + 1}. ${entry.userNickname} — ${entry.activityType}: ${entry.title} — ${reviewFlags.join("; ")} — ${formatFolderUrls(entry.folderUrl)}\n`
+      })
+      report += `\n`
+    }
     if (leaderReportData.ptoWorkEntries.length > 0) {
       report += `ПТО:\n`
       leaderReportData.ptoWorkEntries.forEach((entry, i) => {
@@ -1595,21 +1751,19 @@ export function ReportGenerationSection() {
     const position = previewPosition || currentUser?.position || ""
     if (!position) return true
 
-    const role = getRoleFromPosition(position as Position)
-    const secondaryRole = (currentUser as any)?.secondaryRole
+    const positionRole = getRoleFromPosition(position as Position)
+    const assignedRoles = currentUser ? getUserRoles(currentUser as any) : [positionRole]
+    const hasRole = (wanted: UserRole) => assignedRoles.includes(wanted)
 
-    // Тех. Администратор (primary or secondary) sees all report types
-    if (role === "Тех. Администратор" || secondaryRole === "Тех. Администратор") return true
-    // Руководство sees all report types
-    if (role === "Руководство") return true
+    if (hasRole("Тех. Администратор") || hasRole("Руководство") || hasRole("Администратор")) return true
 
     switch (type) {
       case "weekly":
-        return role === "Заместитель" || role === "Старший Состав"
+        return hasRole("Заместитель") || hasRole("Старший Состав")
       case "pto":
-        return role === "ПТО"
+        return hasRole("ПТО")
       case "cdud":
-        return role === "ЦдУД"
+        return hasRole("ЦдУД")
       case "warning":
         return true
       case "leader":
@@ -2227,7 +2381,36 @@ export function ReportGenerationSection() {
     }
 
     if (pendingFiles.length > 0) {
-      addEntry(pendingFiles, currentUploadTarget)
+      const selectedGroup = selectedScreenshotGroup && screenshotAnalysis && currentUploadTarget === "weekly"
+        ? selectedScreenshotGroup
+        : null
+      const groupOverrides = selectedGroup && screenshotAnalysis
+        ? {
+            keepDialogOpen: true,
+            screenshotDates: selectedGroup.screenshots
+              .map((item) => item.capturedDate)
+              .filter((date): date is string => Boolean(date)),
+            reviewFlags: getScreenshotReviewFlags(
+              selectedGroup.screenshots,
+              selectedGroup.expectedShots,
+              screenshotAnalysis.week,
+            ),
+          }
+        : undefined
+      void (async () => {
+        const uploaded = await addEntry(pendingFiles, currentUploadTarget, groupOverrides)
+        if (!uploaded || !selectedGroup || !screenshotAnalysis) return
+
+        const remainingGroups = screenshotAnalysis.groups.filter((group) => group.id !== selectedGroup.id)
+        const unprocessedFiles = screenshotAnalysis.unprocessedFiles ?? []
+        setScreenshotAnalysis(remainingGroups.length > 0 ? { ...screenshotAnalysis, groups: remainingGroups } : null)
+        setSelectedScreenshotGroup(null)
+        setPendingFiles(remainingGroups.length === 0 ? unprocessedFiles : [])
+        setEntryTitle("")
+        setActivityType("")
+        setCustomActivityType("")
+        if (remainingGroups.length === 0 && unprocessedFiles.length === 0) setShowTitleDialog(false)
+      })()
     }
   }
 
@@ -2252,8 +2435,7 @@ export function ReportGenerationSection() {
         </div>
       </div>
 
-      {(currentUser?.role === "Тех. Администратор" ||
-        currentUser?.secondaryRole === "Тех. Администратор") && (
+  {currentUser && getUserRoles(currentUser as any).includes("Тех. Администратор") && (
         <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3">
           <Label htmlFor="report-preview-position">Временная должность для генерации</Label>
           <Select
@@ -3733,74 +3915,118 @@ export function ReportGenerationSection() {
                 className={`border-2 rounded-2xl ${theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"}`}
               >
                 <CardHeader>
-                  <CardTitle>9. Глобальная активность ({leaderReportData.globalWeeklyEntries.length})</CardTitle>
-                  <CardDescription>Все еженедельные отчёты от всех сотрудников</CardDescription>
+                  <CardTitle>9. Глобальная активность за период ({globalEntriesForLeaderReport.length})</CardTitle>
+                  <CardDescription>
+                    {hasReportPeriod
+                      ? `Показаны загрузки и скриншоты за ${formatDate(reportPeriod.start)} — ${formatDate(reportPeriod.end)}`
+                      : "Укажите период отчёта, чтобы отфильтровать загрузки и даты скриншотов."}
+                  </CardDescription>
                 </CardHeader>
-                <CardContent>
-                  {leaderReportData.globalWeeklyEntries.length > 0 ? (
-                    <Accordion type="single" collapsible className="space-y-3">
-                      {leaderReportData.globalWeeklyEntries.map((entry, index) => (
-                        <AccordionItem
-                          key={entry.id}
-                          value={entry.id}
-                          className={`border-2 rounded-xl overflow-hidden ${theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"}`}
-                        >
-                          <AccordionTrigger className="px-4 py-3 gap-4 hover:no-underline [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 [&>svg]:text-white [&>svg]:opacity-100">
-                            <div className="flex items-center justify-between w-full pr-4">
-                              <div className="flex items-center gap-3">
-                                <div
-                                  className="p-2 rounded-lg"
-                                  style={{
-                                    backgroundColor: getTieColor() + "20",
-                                  }}
+                <CardContent className="flex flex-col gap-3">
+                  {globalEntriesExcludedForDates.length > 0 && (
+                    <div role="status" className="flex flex-col gap-2 rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm">
+                      <p className="font-medium text-destructive">
+                        Не включено в итоговую активность — перепроверьте даты скриншотов ({globalEntriesExcludedForDates.length})
+                      </p>
+                      {globalEntriesExcludedForDates.map((entry) => {
+                        const reviewFlags = getEntryReviewFlags(entry, reportPeriod.start, reportPeriod.end)
+                        const folderUrls = getSafeFolderUrls(entry.folderUrl)
+                        return (
+                          <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p>{entry.userNickname} — {entry.title}</p>
+                              <p className="text-xs text-muted-foreground">{reviewFlags.join("; ")}</p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {folderUrls.map((url, folderIndex) => (
+                                <Button
+                                  key={`${entry.id}-review-${folderIndex}`}
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
                                 >
-                                  <FileIcon className="w-4 h-4" style={{ color: getTieColor() }} />
-                                </div>
-                                <div className="text-left">
-                                  <div className="font-medium">{entry.title}</div>
-                                  <div className="text-sm text-muted-foreground">
-                                    {entry.userNickname} • {entry.activityType} • {entry.uploadDate}
+                                  <ExternalLink data-icon="inline-start" />
+                                  {folderUrls.length > 1 ? `Папка ${folderIndex + 1}` : "Проверить скриншоты"}
+                                </Button>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {globalEntriesForLeaderReport.length > 0 ? (
+                    <Accordion type="single" collapsible className="flex flex-col gap-3">
+                      {globalEntriesForLeaderReport.map((entry) => {
+                        const reviewFlags = getEntryReviewFlags(entry, reportPeriod.start, reportPeriod.end)
+                        const screenshotDates = entry.screenshotDates?.map(parseReportDate).filter(Boolean).join(", ") || "не подтверждены"
+                        const folderUrls = getSafeFolderUrls(entry.folderUrl)
+                        return (
+                          <AccordionItem
+                            key={entry.id}
+                            value={entry.id}
+                            className={`border-2 rounded-xl overflow-hidden ${theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"}`}
+                          >
+                            <AccordionTrigger className="px-4 py-3 gap-4 hover:no-underline [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 [&>svg]:text-white [&>svg]:opacity-100">
+                              <div className="flex w-full items-center justify-between gap-3 pr-4">
+                                <div className="flex items-center gap-3">
+                                  <div className="rounded-lg p-2" style={{ backgroundColor: getTieColor() + "20" }}>
+                                    <FileIcon className="size-4" style={{ color: getTieColor() }} />
+                                  </div>
+                                  <div className="text-left">
+                                    <div className="font-medium">{entry.activityType} — {entry.title}</div>
+                                    <div className="text-sm text-muted-foreground">
+                                      {entry.userNickname} · загружено {entry.uploadDate} · {entry.filesCount} скриншота
+                                    </div>
                                   </div>
                                 </div>
                               </div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm text-muted-foreground">{entry.filesCount} файл(ов)</span>
+                            </AccordionTrigger>
+                            <AccordionContent className="px-4 pb-4">
+                              <div className="flex flex-col gap-3 pt-2">
+                                <div className="flex flex-wrap gap-x-2 text-sm">
+                                  <span className="text-muted-foreground">Должность:</span>
+                                  <span>{entry.userPosition}</span>
+                                </div>
+                                <div className="flex flex-wrap gap-x-2 text-sm">
+                                  <span className="text-muted-foreground">Дата загрузки:</span>
+                                  <span>{entry.uploadDate}</span>
+                                </div>
+                                <div className="flex flex-wrap gap-x-2 text-sm">
+                                  <span className="text-muted-foreground">Даты на скриншотах:</span>
+                                  <span>{screenshotDates}</span>
+                                </div>
+                                {reviewFlags.length > 0 && (
+                                  <div role="alert" className="rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                                    <span className="font-medium">Перепроверить:</span> {reviewFlags.join("; ")}
+                                  </div>
+                                )}
+                                <div className="flex flex-wrap gap-2">
+                                  {folderUrls.map((url, folderIndex) => (
+                                    <Button
+                                      key={`${entry.id}-folder-${folderIndex}`}
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
+                                    >
+                                      <ExternalLink data-icon="inline-start" />
+                                      {folderUrls.length > 1 ? `Открыть папку ${folderIndex + 1}` : "Открыть папку с материалами"}
+                                    </Button>
+                                  ))}
+                                  {folderUrls.length === 0 && <p className="text-sm text-muted-foreground">Ссылка на папку недоступна.</p>}
+                                </div>
                               </div>
-                            </div>
-                          </AccordionTrigger>
-                          <AccordionContent className="px-4 pb-4">
-                            <div className="space-y-3 pt-2">
-                              <div className="flex items-center gap-2 text-sm">
-                                <span className="text-muted-foreground">Должность:</span>
-                                <span>{entry.userPosition}</span>
-                              </div>
-                              <div className="flex items-center gap-2 text-sm">
-                                <span className="text-muted-foreground">Тип активности:</span>
-                                <span>{entry.activityType}</span>
-                              </div>
-                              <div className="flex items-center gap-2 text-sm">
-                                <span className="text-muted-foreground">Дата загрузки:</span>
-                                <span>{entry.uploadDate}</span>
-                              </div>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => window.open(entry.folderUrl as string, "_blank")}
-                                className="w-full"
-                              >
-                                <ExternalLink className="w-4 h-4 mr-2" />
-                                Открыть папку на Яндекс.Диске
-                              </Button>
-                            </div>
-                          </AccordionContent>
-                        </AccordionItem>
-                      ))}
+                            </AccordionContent>
+                          </AccordionItem>
+                        )
+                      })}
                     </Accordion>
                   ) : (
-                    <div className="text-center py-8 text-muted-foreground">
-                      <FileIcon className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                      <p>Пока нет загруженных отчётов от сотрудников</p>
-                      <p className="text-sm mt-1">Отчёты будут появляться здесь автоматически</p>
+                    <div className="flex flex-col items-center gap-2 py-8 text-center text-muted-foreground">
+                      <FileIcon className="size-12 opacity-50" />
+                      <p>Нет загрузок, где дата загрузки и даты всех скриншотов входят в выбранный период.</p>
                     </div>
                   )}
                 </CardContent>
@@ -4019,9 +4245,13 @@ export function ReportGenerationSection() {
               Информация о работе
             </DialogTitle>
             <DialogDescription className={theme.mode === "dark" ? "text-white/70" : "text-gray-600"}>
-              {currentUploadTarget === "pto" || currentUploadTarget === "cdud"
-                ? "Выберите требование, которое вы выполнили"
-                : "Укажите тип и название выполненной работы"}
+              {currentUploadTarget === "weekly" && screenshotAnalysis && !selectedScreenshotGroup
+                ? "Проверьте группы и замечания. Их можно перепроверить позже — они не блокируют загрузку."
+                : currentUploadTarget === "weekly" && selectedScreenshotGroup
+                  ? "При необходимости исправьте название или тип, затем загрузите выбранную группу."
+                  : currentUploadTarget === "pto" || currentUploadTarget === "cdud"
+                    ? "Выберите требование, которое вы выполнили"
+                    : "Укажите тип и название выполненной работы"}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4">
@@ -4061,6 +4291,7 @@ export function ReportGenerationSection() {
                   onChange={(e) => {
                     if (e.target.files?.length) {
                       setScreenshotAnalysis(null)
+                      setSelectedScreenshotGroup(null)
                       setPendingFiles((current) => [...current, ...Array.from(e.target.files ?? [])])
                     }
                     e.target.value = ""
@@ -4089,7 +4320,10 @@ export function ReportGenerationSection() {
                         size="icon"
                         aria-label={`Удалить скриншот ${index + 1}`}
                         className="absolute right-1 top-1 h-7 w-7 opacity-0 transition-opacity group-hover:opacity-100"
-                        onClick={() => setPendingFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))}
+                        onClick={() => {
+                          setSelectedScreenshotGroup(null)
+                          setPendingFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))
+                        }}
                       >
                         <X className="h-4 w-4" />
                       </Button>
@@ -4104,41 +4338,45 @@ export function ReportGenerationSection() {
                   <p className="text-sm font-semibold">AI-проверка и сортировка</p>
                   <p className="text-xs text-muted-foreground">Неделя по Москве: {screenshotAnalysis.week.start} — {screenshotAnalysis.week.end}.</p>
                 </div>
+                {screenshotAnalysis.unprocessedFiles && screenshotAnalysis.unprocessedFiles.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                    <p className="text-xs text-muted-foreground">Не обработано скриншотов: {screenshotAnalysis.unprocessedFiles.length}. После загрузки готовых групп их можно перепроверить отдельно.</p>
+                  </div>
+                )}
+                {screenshotAnalysis.failedBatches && screenshotAnalysis.failedBatches.length > 0 && (
+                  <p className="text-xs text-muted-foreground">Неудачные запросы повторены автоматически: {screenshotAnalysis.failedBatches.join("; ")}</p>
+                )}
                 <div className="space-y-2">
-                  {screenshotAnalysis.groups.map((group) => {
-                    const hasCountMismatch = group.expectedShots !== null && group.expectedShots !== group.screenshots.length
+                  {screenshotAnalysis.groups.map((group, groupIndex) => {
+                    const reviewFlags = getScreenshotReviewFlags(group.screenshots, group.expectedShots, screenshotAnalysis.week)
                     return (
                       <article key={group.id} className="rounded-lg border bg-background/70 p-3">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
-                            <p className="text-sm font-medium">{group.activityTitle}</p>
+                            <p className="text-sm font-medium">
+                              {groupIndex + 1}. {group.activityType} — {group.activityTitle}
+                            </p>
                             <p className="text-xs text-muted-foreground">
-                              {group.activityType} · {group.screenshots.length} скринш. {group.expectedShots ? `из ${group.expectedShots} ожидаемых` : ""}
-                              {hasCountMismatch ? " · количество не совпадает с ожидаемым" : ""}
+                              {group.screenshots.length} скриншота{group.expectedShots ? ` из ${group.expectedShots}` : ""}
                             </p>
                           </div>
                           <Button type="button" size="sm" variant="outline" onClick={() => selectScreenshotGroup(group)}>
                             Выбрать группу
                           </Button>
                         </div>
-                        <ul className="mt-2 space-y-1">
-                          {group.screenshots.map((item) => (
-                            <li key={`${group.id}-${item.index}`} className="text-xs text-muted-foreground">
-                              Кадр {item.shotNumber} · {item.capturedDate ?? "дата не распознана"} {item.capturedTime ?? "время не распознано"} ·
-                              {item.hudTimeVisible ? " HUD виден" : " нет времени на HUD"} ·
-                              {item.serverSignatureVisible ? ` подпись сервера видна${item.serverSignatureText ? ` («${item.serverSignatureText}»)` : ""}` : " нет читаемой подписи сервера"} ·
-                              {item.requiredChatPhraseVisible ? " фраза в чате найдена" : " фраза в чате не подтверждена"}
-                              {item.isCurrentWeek === false ? " · вне текущей недели" : item.isCurrentWeek === null ? " · неделя не подтверждена" : ""}
-                              {item.chatExcerpt ? ` · «${item.chatExcerpt}»` : ""}
-                              {item.issues.length > 0 ? ` · ${item.issues.join("; ")}` : ""}
-                            </li>
-                          ))}
-                        </ul>
+                        {reviewFlags.length > 0 && (
+                          <div className="mt-3 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                            <p className="font-medium">Перепроверить</p>
+                            <ul className="mt-1 flex flex-col gap-1">
+                              {reviewFlags.map((flag) => <li key={flag}>{flag}</li>)}
+                            </ul>
+                          </div>
+                        )}
                       </article>
                     )
                   })}
                 </div>
-                {currentUploadTarget === "weekly" && screenshotAnalysis.groups.length > 0 && (
+                {currentUploadTarget === "weekly" && screenshotAnalysis.groups.length > 0 && !selectedScreenshotGroup && (
                   <Button
                     type="button"
                     onClick={uploadAllScreenshotGroups}
@@ -4149,10 +4387,20 @@ export function ReportGenerationSection() {
                     {isUploadingAnalyzedGroups ? "Загружаю группы…" : `Разложить и загрузить все группы (${screenshotAnalysis.groups.length})`}
                   </Button>
                 )}
-                <p className="text-xs text-muted-foreground">ИИ-проверка может ошибаться. Сверьте предложенные группы и замечания перед сохранением.</p>
+                <p className="text-xs text-muted-foreground">Замечания не блокируют загрузку. При ошибке ИИ исправьте данные в группе перед загрузкой.</p>
               </section>
             )}
-            {currentUploadTarget === "weekly" ? null : currentUploadTarget === "pto" || currentUploadTarget === "cdud" ? (
+            {currentUploadTarget === "weekly" && pendingFiles.some((file) => file.type.startsWith("image/")) && !screenshotAnalysis ? (
+              <div className="space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3" role="status">
+                <p className="text-sm font-medium">Сначала завершите проверку скриншотов</p>
+                <p className="text-xs text-muted-foreground">Заголовок и тип активности нельзя вводить вручную для изображений до успешной AI-проверки.</p>
+                <Button type="button" variant="outline" onClick={() => void analyzeScreenshots(pendingFiles)} disabled={isAnalyzingScreenshots}>
+                  Повторить проверку
+                </Button>
+              </div>
+            ) : currentUploadTarget === "weekly" && screenshotAnalysis && !selectedScreenshotGroup
+              ? null
+              : currentUploadTarget === "pto" || currentUploadTarget === "cdud" ? (
               <div className="space-y-2">
                 <Label className={theme.mode === "dark" ? "text-white" : "text-gray-900"}>
                   Выполненное требование *
@@ -4250,6 +4498,8 @@ export function ReportGenerationSection() {
               onClick={() => {
                 setShowTitleDialog(false)
                 setPendingFiles([])
+                setScreenshotAnalysis(null)
+                setSelectedScreenshotGroup(null)
                 setEntryTitle("")
                 setActivityType("")
                 setCustomActivityType("")

@@ -7,7 +7,7 @@ import { ThemeProvider, useTheme } from "@/contexts/theme-context"
 import { AccessProvider } from "@/contexts/access-context"
 import { TechModeGuard } from "@/components/tech-mode-guard"
 import type { UserRole } from "@/data/users"
-import { getAllUsers } from "@/data/users"
+import { getAllUsers, getUserRoles } from "@/data/users"
 import { getThemeColor } from "@/lib/theme-utils"
 import { proxyImageUrl } from "@/lib/image-proxy"
 import { getArticles } from "@/lib/supabase-rzd"
@@ -19,7 +19,8 @@ interface LocalUser {
   nickname: string
   role: UserRole
   vkAccessToken: string
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
+  roles?: UserRole[]
   customAvatar?: string
   reportTag?: string
   gender?: "male" | "female"
@@ -177,6 +178,7 @@ function MainContentInner() {
             id: dbUser.id,
             nickname: dbUser.nickname,
             role: dbUser.role,
+            roles: dbUser.roles,
             vkAccessToken: currentData.vkAccessToken || "",
             secondaryRole: dbUser.secondaryRole,
             customAvatar: dbUser.customAvatar,
@@ -216,8 +218,9 @@ function MainContentInner() {
         const all = await getArticles()
         const filtered = all.filter((a) => {
           if (!a.is_published || !Array.isArray(a.allowed_roles)) return false
-          if (userData.role === "Тех. Администратор" || userData.secondaryRole === "Тех. Администратор") return true
-          return a.allowed_roles.includes(userData.role) || (userData.secondaryRole ? a.allowed_roles.includes(userData.secondaryRole) : false)
+  const assignedRoles = getUserRoles(userData)
+  if (assignedRoles.includes("Администратор")) assignedRoles.push("Руководство")
+  return assignedRoles.some((role) => a.allowed_roles.includes(role))
         })
         const hasUnread = filtered.some((article) => !readIds.has(String(article.id)))
 
@@ -255,9 +258,7 @@ function MainContentInner() {
     document.documentElement.style.setProperty("--scrollbar-color", getTieColor())
   }, [theme.colorTheme])
 
-  const isTechAdmin =
-    user?.role === "Тех. Администратор" ||
-    user?.secondaryRole === "Тех. Администратор"
+  const isTechAdmin = user ? getUserRoles(user).includes("Тех. Администратор") : false
 
 
 
@@ -321,6 +322,7 @@ function MainContentInner() {
               userNickname={user?.nickname}
               userReportTag={user?.reportTag}
               secondaryRole={user?.secondaryRole}
+              assignedRoles={user?.roles}
             />
           </div>
           </div>

@@ -35,7 +35,7 @@ interface SidebarUser {
   nickname: string
   role: UserRole
   vkAccessToken: string
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
   reportTag?: string
 }
 

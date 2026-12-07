@@ -10,6 +10,7 @@ import { useTheme } from "@/contexts/theme-context"
 import { getThemeColor } from "@/lib/theme-utils"
 import { getAvatarFilterFromColor } from "@/lib/color-utils"
 import type { UserRole } from "@/data/users"
+import { getAssignedRoles } from "@/data/roles"
 import { getReadNotificationIds, markNotificationsAsRead } from "@/lib/notification-reads"
 
 interface NotificationsModalProps {
@@ -25,7 +26,8 @@ interface NotificationsModalProps {
 function RoleBadgeIcon({ role, color }: { role: string; color: string }) {
   const cls = "w-3 h-3 flex-shrink-0"
   switch (role) {
-    case "Руководство": return <Crown className={cls} style={{ color }} />
+    case "Руководство":
+    case "Администратор": return <Crown className={cls} style={{ color }} />
     case "Заместитель": return <Shield className={cls} style={{ color }} />
     case "Старший Состав": return <UsersRound className={cls} style={{ color }} />
     case "ЦдУД": return <Train className={cls} style={{ color }} />
@@ -108,9 +110,10 @@ export function NotificationsModal({ open, onOpenChange, userRole, secondaryRole
         const all = await getArticles()
         const filtered = all.filter((article) => {
           if (!article.is_published || !Array.isArray(article.allowed_roles)) return false
-          // Тех. Администратор (primary or secondary) sees all articles
-          if (userRole === "Тех. Администратор" || secondaryRole === "Тех. Администратор") return true
-          return article.allowed_roles.includes(userRole) || (secondaryRole ? article.allowed_roles.includes(secondaryRole) : false)
+          const assignedRoles = getAssignedRoles(userRole, secondaryRole)
+          if (assignedRoles.includes("Администратор")) assignedRoles.push("Руководство")
+          if (assignedRoles.includes("Тех. Администратор")) return true
+          return assignedRoles.some((role) => article.allowed_roles.includes(role))
         })
         const unread = filtered.filter((article) => !readIds.has(String(article.id)))
 

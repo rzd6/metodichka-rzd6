@@ -49,7 +49,7 @@ import { SECTION_ICONS } from "@/data/section-icons"
 interface ContentsSectionProps {
   onSectionChange: (section: string) => void
   userRole: UserRole
-  secondaryRole?: "Тех. Администратор" | "РЖД"
+  secondaryRole?: string
 }
 
 export function ContentsSection({ onSectionChange, userRole, secondaryRole }: ContentsSectionProps) {

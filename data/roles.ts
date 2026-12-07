@@ -1,5 +1,6 @@
 export type UserRole =
   | "Тех. Администратор"
+  | "Администратор"
   | "Руководство"
   | "Заместитель"
   | "Старший Состав"
@@ -8,8 +9,39 @@ export type UserRole =
 
 export type UserGender = "male" | "female"
 
+export function getAssignedRoles(role: UserRole, storedSecondaryRole?: string): UserRole[] {
+  const assigned = new Set<UserRole>([role])
+  if (storedSecondaryRole === "Тех. Администратор") assigned.add("Тех. Администратор")
+  try {
+    const bundle = JSON.parse(storedSecondaryRole ?? "null") as { roles?: unknown }
+    if (Array.isArray(bundle?.roles)) {
+      for (const value of bundle.roles) {
+        if (typeof value === "string" && (ALL_ROLES as string[]).includes(value)) assigned.add(value as UserRole)
+      }
+    }
+  } catch {
+    // Legacy secondary-role values are plain strings.
+  }
+  return [...assigned]
+}
+
+export function hasAssignedRole(role: UserRole, storedSecondaryRole: string | undefined, target: UserRole): boolean {
+  return getAssignedRoles(role, storedSecondaryRole).includes(target)
+}
+
+export function getLegacySecondaryRole(storedSecondaryRole?: string): "Тех. Администратор" | "РЖД" | undefined {
+  if (storedSecondaryRole === "Тех. Администратор" || storedSecondaryRole === "РЖД") return storedSecondaryRole
+  try {
+    const bundle = JSON.parse(storedSecondaryRole ?? "null") as { secondaryRole?: unknown }
+    return bundle.secondaryRole === "Тех. Администратор" || bundle.secondaryRole === "РЖД" ? bundle.secondaryRole : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export const ALL_ROLES: UserRole[] = [
   "Руководство",
+  "Администратор",
   "Заместитель",
   "Старший Состав",
   "ЦдУД",
@@ -19,6 +51,7 @@ export const ALL_ROLES: UserRole[] = [
 
 /** Роли, которые можно назначать при создании пользователя (без тех.админа как основной) */
 export const ASSIGNABLE_ROLES: UserRole[] = [
+  "Администратор",
   "Руководство",
   "Заместитель",
   "Старший Состав",
@@ -29,6 +62,7 @@ export const ASSIGNABLE_ROLES: UserRole[] = [
 export const ROLE_RANK: Record<UserRole, number> = {
   "Тех. Администратор": 10,
   Руководство: 9,
+  Администратор: 8.5,
   Заместитель: 8,
   "Старший Состав": 7,
   ЦдУД: 5,
@@ -36,6 +70,7 @@ export const ROLE_RANK: Record<UserRole, number> = {
 }
 
 export const DEFAULT_REPORT_TAGS: Record<UserRole, string> = {
+  Администратор: "[N/A]",
   Руководство: "[N/A]",
   Заместитель: "[N/A]",
   "Старший Состав": "[N/A]",
@@ -54,6 +89,8 @@ export const POSITION_REPORT_TAGS: Record<string, string> = {
   "ПГСЗФ": "[Ц]",
   "Главный следящий за РЖД": "[Ц] [РЖД]",
   "Помощник Главного Следящего": "[Ц] [РЖД]",
+  "Генеральный Директор РЖД": "[Ц] [РЖД]",
+  "Зам. Ген. Директора РЖД": "[Ц] [РЖД]",
   "Начальник Депо": "[ТЧ]",
   "Первый Заместитель Начальника Депо": "[ТЧЗ-1]",
   "Заместитель Начальника Депо по эксплуатации": "[ТЧЗЭ]",
@@ -119,13 +156,15 @@ export function sortUsersByRole<T extends { role: string; position?: string }>(u
 /** Список должностей доступных для каждой роли */
 export const POSITIONS_BY_ROLE: Record<UserRole, string[]> = {
   "Тех. Администратор": ["Тех. Администратор"],
-  "Руководство": [
+  Администратор: [
     "ГСЗФ",
     "ПГСЗФ",
     "Главный следящий за РЖД",
     "Помощник Главного Следящего",
-    "Начальник Депо",
+    "Генеральный Директор РЖД",
+    "Зам. Ген. Директора РЖД",
   ],
+  "Руководство": ["Начальник Депо"],
   "Заместитель": [
     "Первый Заместитель Начальника Депо",
     "Заместитель Начальника Депо по кадровой работе",
@@ -163,10 +202,12 @@ export function normalizeStoredRole(value: string): UserRole {
 
   const legacyMap: Record<string, UserRole> = {
     "Тех. Администратор": "Тех. Администратор",
-    ГСЗФ: "Руководство",
-    ПГСЗФ: "Руководство",
-    "Главный следящий за РЖД": "Руководство",
-    "Помощник Главного Следящего": "Руководство",
+    ГСЗФ: "Администратор",
+    ПГСЗФ: "Администратор",
+    "Главный следящий за РЖД": "Администратор",
+    "Помощник Главного Следящего": "Администратор",
+    "Генеральный Директор РЖД": "Администратор",
+    "Зам. Ген. Директора РЖД": "Администратор",
     "Начальник Депо": "Руководство",
     "Первый Заместитель Начальника Депо": "Заместитель",
     "Заместитель Начальника Депо по работе с составом": "Заместитель",
