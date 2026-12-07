@@ -71,6 +71,24 @@ function readFilenameTimestamp(filename: string) {
   return { date: `${match[1]}-${match[2]}-${match[3]}`, time: `${match[4]}:${match[5]}` }
 }
 
+function getProviderStatus(error: unknown) {
+  const pending: unknown[] = [error]
+  const visited = new Set<object>()
+
+  while (pending.length > 0) {
+    const current = pending.pop()
+    if (typeof current !== "object" || current === null || visited.has(current)) continue
+    visited.add(current)
+
+    const details = current as Record<string, unknown>
+    if (typeof details.statusCode === "number") return details.statusCode
+    pending.push(details.cause, details.lastError)
+    if (Array.isArray(details.errors)) pending.push(...details.errors)
+  }
+
+  return undefined
+}
+
 export async function POST(request: NextRequest) {
   try {
     const origin = request.headers.get("origin")
@@ -140,22 +158,33 @@ export async function POST(request: NextRequest) {
       "Файлы: " + attachments.map((item) => `${item.index}: ${item.filename}; дата/время из имени: ${item.filenameTime.date ?? "нет"} ${item.filenameTime.time ?? ""}`).join("\n"),
     ].join("\n\n")
 
-    const result = await generateText({
-      model: google("gemini-4-hydrogen"),
+    const generationOptions = {
       output: Output.object({ schema: analysisSchema }),
       messages: [{
-        role: "user",
+        role: "user" as const,
         content: [
-          { type: "text", text: prompt },
+          { type: "text" as const, text: prompt },
           ...attachments.flatMap((item) => [
             { type: "text" as const, text: `Изображение ${item.index}: ${item.filename}` },
             { type: "file" as const, data: item.data, mediaType: item.mediaType },
           ]),
         ],
       }],
-      maxRetries: 1,
+      maxRetries: 0,
       abortSignal: AbortSignal.timeout(105_000),
-    })
+    }
+    const generateAnalysis = (modelId: string) => generateText({ model: google(modelId), ...generationOptions })
+
+    const result = await (async () => {
+      try {
+        return await generateAnalysis("gemini-4-hydrogen")
+      } catch (primaryError) {
+        const status = getProviderStatus(primaryError)
+        if (status !== 429 && status !== 503) throw primaryError
+        console.warn("[api/analyze-report-screenshots] primary Gemini model unavailable; trying fallback", { status })
+        return generateAnalysis("gemini-3.8-flash")
+      }
+    })()
 
     const checked = new Set<number>()
     const uniqueItems = result.output.screenshots.filter((item) => {
@@ -199,16 +228,18 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("[api/analyze-report-screenshots] analysis failed", error)
 
-    const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined
-    const providerStatus = [error, cause].find(
-      (value): value is { statusCode: number } =>
-        typeof value === "object" && value !== null && "statusCode" in value && typeof value.statusCode === "number",
-    )?.statusCode
+    const providerStatus = getProviderStatus(error)
 
     if (providerStatus === 429) {
       return NextResponse.json(
-        { error: "Gemini временно ограничил частоту запросов. Повторяю автоматически; если лимит сохранится, попробуйте позже." },
+        { error: "Google Gemini временно ограничил частоту запросов. Попробуйте отправить изображения позже." },
         { status: 429 },
+      )
+    }
+    if (providerStatus === 503) {
+      return NextResponse.json(
+        { error: "Модели Google Gemini сейчас перегружены. Попробуйте отправить изображения позже." },
+        { status: 503 },
       )
     }
     if (providerStatus === 401 || providerStatus === 403) {
