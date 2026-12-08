@@ -189,7 +189,7 @@ export async function updateUser(
     if ("customAvatar" in updates) {
       body.custom_avatar = updates.customAvatar || null
     }
-    if ("secondaryRole" in updates) {
+    if (!updates.roles && "secondaryRole" in updates) {
       body.secondary_role = updates.secondaryRole || null
     }
     if ("reportTag" in updates) {

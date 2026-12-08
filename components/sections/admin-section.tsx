@@ -70,6 +70,7 @@ export function AdminSection() {
   const [newNickname, setNewNickname] = useState("")
   const [newPassword, setNewPassword] = useState("")
   const [newRole, setNewRole] = useState<UserRole>("ПТО")
+  const [newRoles, setNewRoles] = useState<UserRole[]>(["ПТО"])
   const [newPosition, setNewPosition] = useState("")
   const [editNickname, setEditNickname] = useState("")
   const [editPassword, setEditPassword] = useState("")
@@ -288,19 +289,16 @@ export function AdminSection() {
   }
 
   const handleAddUser = async () => {
-    if (newNickname && newPassword && canAddUser()) {
-      // Derive role from selected position
-      const derivedRole: UserRole = newPosition
-        ? (Object.entries(POSITIONS_BY_ROLE).find(([, positions]) =>
-            (positions as string[]).includes(newPosition)
-          )?.[0] as UserRole) ?? newRole
-        : newRole
+    if (newNickname.trim() && newPassword && newRoles.length > 0 && canAddUser()) {
+      const added = await addUser(newNickname.trim(), newPassword, newRole, newVkId || undefined)
 
-      const added = await addUser(newNickname, newPassword, derivedRole, newVkId || undefined)
-
-      // Set position on the newly created user
-      if (added && (newPosition || newVkAvatar)) {
-        await updateUser(added.id, { position: newPosition || undefined, vkAvatar: newVkAvatar || undefined })
+      if (added) {
+        await updateUser(added.id, {
+          role: newRole,
+          roles: newRoles,
+          position: newPosition || undefined,
+          vkAvatar: newVkAvatar || undefined,
+        })
       }
 
       const updatedUsers = await getAllUsers()
@@ -313,13 +311,14 @@ export function AdminSection() {
           { id: currentUser.id, nickname: currentUser.nickname, role: currentUser.role },
           { id: added.id, nickname: added.nickname },
           undefined,
-          derivedRole
+          newRole
         )
       }
 
       setNewNickname("")
       setNewPassword("")
       setNewRole("ПТО")
+      setNewRoles(["ПТО"])
       setNewPosition("")
       setNewVkId("")
       setNewVkAvatar("")
@@ -487,13 +486,13 @@ export function AdminSection() {
     const user = users.find((u) => u.id === id)
     if (!user) return
 
-  if (editNickname && (editPassword || !canSeePassword(user))) {
+  if (editNickname.trim()) {
       const savedSecondaryRole = getLegacySecondaryRole(user.secondaryRole) === "РЖД"
         ? "РЖД"
         : editRoles.includes("Тех. Администратор") ? "Тех. Администратор" : undefined
       await updateUser(id, {
-        nickname: editNickname,
-        ...(canSeePassword(user) ? { password: editPassword } : {}),
+        nickname: editNickname.trim(),
+        ...(canSeePassword(user) && editPassword ? { password: editPassword } : {}),
         role: editRole,
         roles: editRoles,
         secondaryRole: savedSecondaryRole,
@@ -921,20 +920,49 @@ export function AdminSection() {
                     </button>
                   </div>
                 </div>
+                <fieldset className="space-y-2 rounded-xl border p-3">
+                  <legend className="px-1 text-sm font-semibold">Роли аккаунта</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {getAvailableRoles().map((role) => {
+                      const selected = newRoles.includes(role)
+                      return (
+                        <label
+                          key={role}
+                          className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${selected
+                            ? "border-primary bg-primary/10 text-foreground"
+                            : theme.mode === "dark"
+                              ? "border-white/10 bg-white/5 text-white/70 hover:bg-white/10"
+                              : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+                            }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            onChange={(event) => {
+                              const nextRoles = event.target.checked
+                                ? [...new Set([...newRoles, role])]
+                                : newRoles.filter((item) => item !== role)
+                              if (nextRoles.length === 0) return
+                              setNewRoles(nextRoles)
+                              const dominantRole = [...nextRoles].sort((left, right) => ROLE_RANK[right] - ROLE_RANK[left])[0]
+                              setNewRole(dominantRole)
+                              setNewPosition("")
+                            }}
+                            className="accent-primary"
+                          />
+                          <span>{role}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </fieldset>
                 <div className="space-y-2">
                   <label className={`text-sm font-medium ${theme.mode === "dark" ? "text-white/90" : "text-gray-700"}`}>
                     Должность
                   </label>
                   <Select
                     value={newPosition}
-                    onValueChange={(value) => {
-                      setNewPosition(value)
-                      // Auto-derive role from position
-                      const derived = Object.entries(POSITIONS_BY_ROLE).find(([, positions]) =>
-                        (positions as string[]).includes(value)
-                      )?.[0] as UserRole | undefined
-                      if (derived) setNewRole(derived)
-                    }}
+                    onValueChange={setNewPosition}
                   >
                     <SelectTrigger
                       className={`h-12 ${theme.mode === "dark"
@@ -945,16 +973,11 @@ export function AdminSection() {
                       <SelectValue placeholder="Выберите должность" />
                     </SelectTrigger>
                     <SelectContent>
-                      {getAvailableRoles().flatMap((role) => {
-                        const positions = POSITIONS_BY_ROLE[role] ?? []
-                        // "Тех. Администратор" role has itself as the only position
-                        const items = positions.length > 0 ? positions : [role]
-                        return items.map((pos) => (
-                          <SelectItem key={pos} value={pos}>
-                            {pos}
-                          </SelectItem>
-                        ))
-                      })}
+                      {(POSITIONS_BY_ROLE[newRole] ?? []).map((position) => (
+                        <SelectItem key={position} value={position}>
+                          {position}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                   {newPosition && (
