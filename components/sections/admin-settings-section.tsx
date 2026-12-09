@@ -134,7 +134,7 @@ export function AdminSettingsSection() {
       const usersData = localStorage.getItem("vkUsers")
       if (usersData) {
         const parsedUsers = JSON.parse(usersData)
-        setUsers(sortUsersByPosition(parsedUsers))
+        setUsers(sortUsersByPosition<UserData>(parsedUsers))
       } else {
         setUsers([])
       }
