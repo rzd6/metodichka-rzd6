@@ -3,6 +3,7 @@
 import type React from "react"
 
 import { useState, useEffect, useRef } from "react"
+import useSWR from "swr"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -661,10 +662,47 @@ export function ReportGenerationSection() {
   const [isUploading, setIsUploading] = useState(false)
   const [uploadingFileIndexes, setUploadingFileIndexes] = useState<Set<number>>(new Set())
 
-  const [currentUser, setCurrentUser] = useState<{ nickname?: string; position?: string; role?: string; secondaryRole?: string } | null>(null)
+  const [currentUser, setCurrentUser] = useState<{ nickname?: string; password?: string; position?: string; role?: string; secondaryRole?: string } | null>(null)
   const [previewPosition, setPreviewPosition] = useState("")
   const previewPositionRef = useRef("")
   const hydratedReportDataRef = useRef(false)
+  const { data: globalWeeklyReports, mutate: refreshGlobalWeeklyReports } = useSWR<GlobalWorkEntry[]>(
+    currentUser?.nickname ? `/api/report-data?global=weekly&user=${encodeURIComponent(currentUser.nickname)}` : null,
+    async () => {
+      if (!currentUser?.nickname || !currentUser.password) return []
+      const headers = { "Content-Type": "application/json" }
+      const requestList = async () => {
+        const response = await fetch("/api/report-data", {
+          method: "POST",
+          headers,
+          cache: "no-store",
+          body: JSON.stringify({ action: "list", username: currentUser.nickname, password: currentUser.password }),
+        })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error || "Не удалось загрузить общие отчёты")
+        return Array.isArray(result.data) ? result.data as GlobalWorkEntry[] : []
+      }
+      const entries = await requestList()
+      if (entries.length || typeof window === "undefined") return entries
+      try {
+        const legacy = JSON.parse(localStorage.getItem("globalWeeklyReports") || "[]")
+        const ownLegacyEntries = Array.isArray(legacy)
+          ? legacy.filter((entry): entry is GlobalWorkEntry => entry?.userNickname === currentUser.nickname && typeof entry.id === "string")
+          : []
+        for (const entry of ownLegacyEntries) {
+          await fetch("/api/report-data", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ username: currentUser.nickname, password: currentUser.password, entry }),
+          })
+        }
+        return ownLegacyEntries.length ? await requestList() : entries
+      } catch {
+        return entries
+      }
+    },
+    { revalidateOnFocus: false },
+  )
   const reportPeriod = {
     start: parseReportDate(leaderReportData.dateFrom) ?? "",
     end: parseReportDate(leaderReportData.dateTo) ?? "",
@@ -733,12 +771,13 @@ export function ReportGenerationSection() {
         const parsedUser = JSON.parse(savedUser)
         const userPosition = parsedUser.position || ""
 
-    setCurrentUser({
-      nickname: parsedUser.nickname,
-      position: userPosition,
-      role: parsedUser.role,
-      secondaryRole: parsedUser.secondaryRole,
-    })
+          setCurrentUser({
+            nickname: parsedUser.nickname,
+            password: parsedUser.password,
+            position: userPosition,
+            role: parsedUser.role,
+            secondaryRole: parsedUser.secondaryRole,
+          })
     if (!previewPositionRef.current) {
       previewPositionRef.current = userPosition
       setPreviewPosition(userPosition)
@@ -838,22 +877,13 @@ export function ReportGenerationSection() {
     loadWarningReports()
     loadLeaderReports()
 
-    // Load global weekly reports specifically for the leader report
-    if (reportType === "leader") {
-      const globalReports = localStorage.getItem("globalWeeklyReports")
-      if (globalReports) {
-        try {
-          const parsed = JSON.parse(globalReports)
-          setLeaderReportData((prev) => ({
-            ...prev,
-            globalWeeklyEntries: parsed || [],
-          }))
-        } catch (error) {
-          console.error("Failed to load global weekly reports:", error)
-        }
-      }
-    }
   }, [reportType]) // Re-run effect if reportType changes to load leader-specific data
+
+  useEffect(() => {
+    if (globalWeeklyReports) {
+      setLeaderReportData((prev) => ({ ...prev, globalWeeklyEntries: globalWeeklyReports }))
+    }
+  }, [globalWeeklyReports])
 
   // Save report data to localStorage whenever it changes
   useEffect(() => {
@@ -1395,18 +1425,22 @@ export function ReportGenerationSection() {
               return updated
             })
 
-            // Add to global reports
-            const existingGlobalReports = localStorage.getItem("globalWeeklyReports")
-            const globalReports: GlobalWorkEntry[] = existingGlobalReports ? JSON.parse(existingGlobalReports) : []
-
             const globalEntry: GlobalWorkEntry = {
               ...newEntry,
               userNickname: currentUser?.nickname || nickname || "Unknown",
               userPosition: reportData.position || "Не указана",
             }
-            globalReports.push(globalEntry)
-
-            localStorage.setItem("globalWeeklyReports", JSON.stringify(globalReports))
+            if (!currentUser?.nickname || !currentUser.password) {
+              throw new Error("Не удалось подтвердить аккаунт для сохранения общей записи")
+            }
+            const savedResponse = await fetch("/api/report-data", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ username: currentUser.nickname, password: currentUser.password, entry: globalEntry }),
+            })
+            const savedResult = await savedResponse.json()
+            if (!savedResponse.ok) throw new Error(savedResult.error || "Не удалось сохранить общую запись")
+            await refreshGlobalWeeklyReports()
             break
           case "pto":
             setPTOReportData((prev) => {
@@ -1492,7 +1526,24 @@ export function ReportGenerationSection() {
     }
   }
 
-  const removeEntry = (entryId: string, target: typeof currentUploadTarget = "weekly") => {
+  const removeEntry = async (entryId: string, target: typeof currentUploadTarget = "weekly") => {
+    if (target === "weekly") {
+      if (!currentUser?.nickname || !currentUser.password) {
+        toast({ title: "Ошибка", description: "Не удалось подтвердить аккаунт", variant: "destructive" })
+        return
+      }
+      const response = await fetch("/api/report-data", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser.nickname, password: currentUser.password, id: entryId }),
+      })
+      const result = await response.json()
+      if (!response.ok) {
+        toast({ title: "Не удалось удалить", description: result.error || "Попробуйте ещё раз", variant: "destructive" })
+        return
+      }
+      await refreshGlobalWeeklyReports()
+    }
     switch (target) {
       case "weekly":
         setReportData((prev) => ({
@@ -1500,12 +1551,6 @@ export function ReportGenerationSection() {
           workEntries: prev.workEntries.filter((entry) => entry.id !== entryId),
         }))
 
-        const existingGlobalReports = localStorage.getItem("globalWeeklyReports")
-        if (existingGlobalReports) {
-          const globalReports: GlobalWorkEntry[] = JSON.parse(existingGlobalReports)
-          const updatedGlobalReports = globalReports.filter((entry) => entry.id !== entryId)
-          localStorage.setItem("globalWeeklyReports", JSON.stringify(updatedGlobalReports))
-        }
         break
       case "pto":
         setPTOReportData((prev) => ({

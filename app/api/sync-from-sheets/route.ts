@@ -371,8 +371,22 @@ export async function GET() {
         const oldLabel = existing.position_title || existing.position || null
         const newLabel = emp.position || emp.role
 
-        const updatePayload: any = { position: emp.role, rank: emp.rank, position_title: emp.position, medical_card: emp.medicalCard || null, updated_at: new Date().toISOString() }
-        const profileDataChanged = existing.position !== emp.role || existing.position_title !== emp.position || existing.medical_card !== (emp.medicalCard || null)
+        const storedRoles = (() => {
+          try {
+            const parsed = JSON.parse(existing.secondary_role ?? "null")
+            return Array.isArray(parsed?.roles) ? parsed.roles : null
+          } catch {
+            return null
+          }
+        })()
+        const hasExplicitRoleAssignments = Boolean(storedRoles?.length)
+        const updatePayload: any = {
+          ...(hasExplicitRoleAssignments ? {} : { position: emp.role, rank: emp.rank }),
+          position_title: emp.position,
+          medical_card: emp.medicalCard || null,
+          updated_at: new Date().toISOString(),
+        }
+        const profileDataChanged = (!hasExplicitRoleAssignments && existing.position !== emp.role) || existing.position_title !== emp.position || existing.medical_card !== (emp.medicalCard || null)
         if (profileDataChanged) updatePayload.vk_avatar = null
         if (emp.vkId && emp.vkId !== existing.vk_id) {
           updatePayload.vk_id = emp.vkId

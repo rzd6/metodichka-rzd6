@@ -490,7 +490,7 @@ export function AdminSection() {
       const savedSecondaryRole = getLegacySecondaryRole(user.secondaryRole) === "РЖД"
         ? "РЖД"
         : editRoles.includes("Тех. Администратор") ? "Тех. Администратор" : undefined
-      await updateUser(id, {
+      const savedUser = await updateUser(id, {
         nickname: editNickname.trim(),
         ...(canSeePassword(user) && editPassword ? { password: editPassword } : {}),
         role: editRole,
@@ -500,6 +500,10 @@ export function AdminSection() {
         vkAvatar: editVkAvatar || undefined,
         position: editPosition || undefined,
       })
+      if (!savedUser) {
+        window.alert("Не удалось сохранить пользователя. Проверьте подключение к базе и попробуйте ещё раз.")
+        return
+      }
       const updatedUsers = await getAllUsers()
       const sortedUsers = sortUsersByRole(updatedUsers)
       setUsers(sortedUsers)
@@ -1082,7 +1086,7 @@ export function AdminSection() {
                         {canSeePassword(user) && (
                           <div className="relative">
                             <Input
-                              type="password"
+                              type={showEditPassword ? "text" : "password"}
                               value={editPassword}
                               onChange={(e) => setEditPassword(e.target.value)}
                               placeholder="Пароль"
