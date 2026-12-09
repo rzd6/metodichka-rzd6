@@ -12,7 +12,7 @@ export async function OPTIONS() { return new NextResponse(null, { status: 204, h
 
 export async function GET(_req: NextRequest) {
   try {
-    const { data, error } = await getSupabaseServer().from("users").select("username,position,position_title,rank,created_at").in("position", ["Руководство", "Заместитель", "Старший Состав", "Тех. Администратор"]).order("rank", { ascending: false }).order("created_at", { ascending: true })
+    const { data, error } = await getSupabaseServer().from("users").select("username,position,position_title,rank,created_at").in("position", ["Администратор", "Руководство", "Заместитель", "Старший Состав", "Тех. Администратор"]).order("rank", { ascending: false }).order("created_at", { ascending: true })
     if (error) throw error
     const staff = (data ?? []).map((r: any) => ({ username: r.username, role: r.position, positionTitle: r.position_title ?? null, rank: Number(r.rank) }))
     return NextResponse.json({ data: staff }, { headers: CORS_HEADERS })

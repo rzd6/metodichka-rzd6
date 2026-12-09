@@ -1,10 +1,10 @@
-import { createClient } from "@supabase/supabase-js"
+import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import { type NextRequest, NextResponse } from "next/server"
 
 const MAX_FILE_SIZE = 4 * 1024 * 1024 // 4 MB
 const BUCKET_NAME = "uploads"
 
-async function ensureBucketExists(supabase: ReturnType<typeof createClient>) {
+async function ensureBucketExists(supabase: SupabaseClient<any, any, any, any, any>) {
   try {
     // Check if bucket exists
     const { data: buckets, error: listError } = await supabase.storage.listBuckets()

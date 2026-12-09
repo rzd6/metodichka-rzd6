@@ -548,7 +548,7 @@ export const reprimandCriteria: ReprimandCriteria[] = [
     position: "Машинист-инструктор/Зам.Нач.ЦдУД",
     requirements: [
       "Проведение 2-х мероприятий для сотрудников",
-      "Проведение 2-х лекций для сотрудников",
+      "Проведение 2-х лекций для сотрудник��в",
       "Проехать 2 автономных рейса на поезде",
       "Принятие 1-го экзамена для сотрудника",
     ],
@@ -748,10 +748,10 @@ export const positionHierarchy: Record<string, number> = {
   "Слесарь-электрик": 24,
 }
 
-export function sortUsersByPosition<T extends { position: string }>(users: T[]): T[] {
+export function sortUsersByPosition<T extends { position?: string }>(users: T[]): T[] {
   return [...users].sort((a, b) => {
-    const rankA = positionHierarchy[a.position] || 999
-    const rankB = positionHierarchy[b.position] || 999
+    const rankA = positionHierarchy[a.position ?? ""] || 999
+    const rankB = positionHierarchy[b.position ?? ""] || 999
     return rankA - rankB
   })
 }

@@ -24,7 +24,7 @@ import { useTheme } from "@/contexts/theme-context"
 import { useState, useEffect, useRef } from "react"
 import Image from "next/image"
 import type { UserRole } from "@/data/users"
-import { isTechAdmin } from "@/data/users"
+import { isTechAdmin, userHasRole } from "@/data/users"
 import { getThemeColor } from "@/lib/theme-utils"
 
 interface InformationSectionProps {
@@ -62,7 +62,7 @@ export function InformationSection({ userRole, secondaryRole }: InformationSecti
   const { theme } = useTheme()
   // Тех. Администратор (основная или вторая роль) видит весь контент как "Руководство"
   const effectiveRole: UserRole | undefined = userRole
-    ? isTechAdmin(userRole, secondaryRole)
+    ? isTechAdmin(userRole, secondaryRole) || userHasRole({ role: userRole, secondaryRole }, "Администратор")
       ? "Руководство"
       : userRole
     : userRole
