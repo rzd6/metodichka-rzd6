@@ -645,7 +645,6 @@ export function ReportGenerationSection() {
   const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const [previewUrls, setPreviewUrls] = useState<string[]>([])
   const [screenshotAnalysis, setScreenshotAnalysis] = useState<ScreenshotAnalysis | null>(null)
-  const [selectedScreenshotGroup, setSelectedScreenshotGroup] = useState<ScreenshotAnalysisGroup | null>(null)
   const [isAnalyzingScreenshots, setIsAnalyzingScreenshots] = useState(false)
   const [analysisProgress, setAnalysisProgress] = useState<{ completed: number; total: number } | null>(null)
   const [isUploadingAnalyzedGroups, setIsUploadingAnalyzedGroups] = useState(false)
@@ -925,7 +924,6 @@ export function ReportGenerationSection() {
 
   const processFiles = (files: File[], target: typeof currentUploadTarget = currentUploadTarget) => {
     setScreenshotAnalysis(null)
-    setSelectedScreenshotGroup(null)
     setPendingFiles(files)
     setEntryTitle("")
     setActivityType("")
@@ -1027,7 +1025,6 @@ export function ReportGenerationSection() {
     const previousAnalysis = preserveExisting ? screenshotAnalysis : null
     const analysisRunId = Date.now()
     setScreenshotAnalysis(null)
-    setSelectedScreenshotGroup(null)
     const imageFiles = filesToAnalyze.filter((file) => file.type.startsWith("image/"))
     if (imageFiles.length === 0) {
       toast({ title: "Нет изображений", description: "Для AI-проверки добавьте скриншоты в формате изображения.", variant: "destructive" })
@@ -1232,12 +1229,39 @@ export function ReportGenerationSection() {
     }
   }
 
-  const selectScreenshotGroup = (group: ScreenshotAnalysisGroup) => {
-    setSelectedScreenshotGroup(group)
-    setPendingFiles(group.screenshots.map((item) => item.file))
-    if (currentUploadTarget !== "pto" && currentUploadTarget !== "cdud" && currentUploadTarget !== "leader-pto" && currentUploadTarget !== "leader-cdud") {
-      setEntryTitle(group.activityTitle)
-      setActivityType(group.activityType)
+  const updateScreenshotGroup = (
+    groupId: string,
+    updates: Partial<Pick<ScreenshotAnalysisGroup, "activityTitle" | "activityType">>,
+  ) => {
+    setScreenshotAnalysis((current) => current
+      ? { ...current, groups: current.groups.map((group) => group.id === groupId ? { ...group, ...updates } : group) }
+      : null)
+  }
+
+  const uploadScreenshotGroup = async (group: ScreenshotAnalysisGroup) => {
+    if (!screenshotAnalysis || isUploading || isUploadingAnalyzedGroups) return
+    setIsUploadingAnalyzedGroups(true)
+    try {
+      const uploaded = await addEntry(group.screenshots.map((item) => item.file), "weekly", {
+        title: group.activityTitle,
+        activityType: group.activityType,
+        keepDialogOpen: true,
+        silent: true,
+        screenshotDates: group.screenshots.map((item) => item.capturedDate).filter((date): date is string => Boolean(date)),
+        reviewFlags: getScreenshotReviewFlags(group.screenshots, group.expectedShots, screenshotAnalysis.week),
+      })
+      if (!uploaded) return
+      setScreenshotAnalysis((current) => {
+        if (!current) return null
+        const groups = current.groups.filter((item) => item.id !== group.id)
+        return groups.length > 0 ? { ...current, groups } : null
+      })
+      setPendingFiles((current) => current.filter((file) => !group.screenshots.some((item) => item.file === file)))
+      if (screenshotAnalysis.groups.length === 1 && (screenshotAnalysis.unprocessedFiles?.length ?? 0) === 0) {
+        setShowTitleDialog(false)
+      }
+    } finally {
+      setIsUploadingAnalyzedGroups(false)
     }
   }
 
@@ -1263,7 +1287,6 @@ export function ReportGenerationSection() {
     const unprocessedImages = screenshotAnalysis?.unprocessedFiles ?? []
     setPendingFiles(unprocessedImages)
     setScreenshotAnalysis(null)
-    setSelectedScreenshotGroup(null)
     setEntryTitle("")
     setActivityType("")
     setCustomActivityType("")
@@ -1537,7 +1560,6 @@ export function ReportGenerationSection() {
           setActivityType("")
           setCustomActivityType("")
           setNickname("")
-          setSelectedScreenshotGroup(null)
           setScreenshotAnalysis(null)
         }
       return true
@@ -2453,36 +2475,7 @@ export function ReportGenerationSection() {
     }
 
     if (pendingFiles.length > 0) {
-      const selectedGroup = selectedScreenshotGroup && screenshotAnalysis && currentUploadTarget === "weekly"
-        ? selectedScreenshotGroup
-        : null
-      const groupOverrides = selectedGroup && screenshotAnalysis
-        ? {
-            keepDialogOpen: true,
-            screenshotDates: selectedGroup.screenshots
-              .map((item) => item.capturedDate)
-              .filter((date): date is string => Boolean(date)),
-            reviewFlags: getScreenshotReviewFlags(
-              selectedGroup.screenshots,
-              selectedGroup.expectedShots,
-              screenshotAnalysis.week,
-            ),
-          }
-        : undefined
-      void (async () => {
-        const uploaded = await addEntry(pendingFiles, currentUploadTarget, groupOverrides)
-        if (!uploaded || !selectedGroup || !screenshotAnalysis) return
-
-        const remainingGroups = screenshotAnalysis.groups.filter((group) => group.id !== selectedGroup.id)
-        const unprocessedFiles = screenshotAnalysis.unprocessedFiles ?? []
-        setScreenshotAnalysis(remainingGroups.length > 0 ? { ...screenshotAnalysis, groups: remainingGroups } : null)
-        setSelectedScreenshotGroup(null)
-        setPendingFiles(remainingGroups.length === 0 ? unprocessedFiles : [])
-        setEntryTitle("")
-        setActivityType("")
-        setCustomActivityType("")
-        if (remainingGroups.length === 0 && unprocessedFiles.length === 0) setShowTitleDialog(false)
-      })()
+      void addEntry(pendingFiles, currentUploadTarget)
     }
   }
 
@@ -4317,13 +4310,11 @@ export function ReportGenerationSection() {
               Информация о работе
             </DialogTitle>
             <DialogDescription className={theme.mode === "dark" ? "text-white/70" : "text-gray-600"}>
-              {currentUploadTarget === "weekly" && screenshotAnalysis && !selectedScreenshotGroup
-                ? "Проверьте группы и замечания. Их можно перепроверить позже — они не блокируют загрузку."
-                : currentUploadTarget === "weekly" && selectedScreenshotGroup
-                  ? "При необходимости исправьте название или тип, затем загрузите выбранную группу."
-                  : currentUploadTarget === "pto" || currentUploadTarget === "cdud"
-                    ? "Выберите требование, которое вы выполнили"
-                    : "Укажите тип и название выполненной работы"}
+              {currentUploadTarget === "weekly" && screenshotAnalysis
+                ? "Проверьте и загрузите каждую лекцию прямо в её карточке."
+                : currentUploadTarget === "pto" || currentUploadTarget === "cdud"
+                  ? "Выберите требование, которое вы выполнили"
+                  : "Укажите тип и название выполненной работы"}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4">
@@ -4363,7 +4354,6 @@ export function ReportGenerationSection() {
                   onChange={(e) => {
                     if (e.target.files?.length) {
                       setScreenshotAnalysis(null)
-                      setSelectedScreenshotGroup(null)
                       setPendingFiles((current) => [...current, ...Array.from(e.target.files ?? [])])
                     }
                     e.target.value = ""
@@ -4393,8 +4383,7 @@ export function ReportGenerationSection() {
                         aria-label={`Удалить скриншот ${index + 1}`}
                         className="absolute right-1 top-1 h-7 w-7 opacity-0 transition-opacity group-hover:opacity-100"
                         onClick={() => {
-                          setSelectedScreenshotGroup(null)
-                          setPendingFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))
+                              setPendingFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))
                         }}
                       >
                         <X className="h-4 w-4" />
@@ -4468,8 +4457,15 @@ export function ReportGenerationSection() {
                             </p>
                           </div>
                           <div className="flex shrink-0 flex-wrap gap-2">
-                            <Button type="button" size="sm" variant="outline" onClick={() => selectScreenshotGroup(group)}>
-                              Выбрать эту группу
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => void uploadScreenshotGroup(group)}
+                              disabled={isUploading || isUploadingAnalyzedGroups || !group.activityType || !group.activityTitle.trim()}
+                              className="text-white"
+                              style={{ backgroundColor: getTieColor() }}
+                            >
+                              {isUploadingAnalyzedGroups ? "Загружаю…" : "Загрузить эту лекцию"}
                             </Button>
                             <Button
                               type="button"
@@ -4491,6 +4487,28 @@ export function ReportGenerationSection() {
                             </Button>
                           </div>
                         </div>
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                          <div className="space-y-2">
+                            <Label htmlFor={`activity-type-${group.id}`}>Тип активности</Label>
+                            <Select value={group.activityType} onValueChange={(value) => updateScreenshotGroup(group.id, { activityType: value })}>
+                              <SelectTrigger id={`activity-type-${group.id}`}>
+                                <SelectValue placeholder="Выберите тип активности" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {ACTIVITY_TYPES.map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="space-y-2">
+                            <Label htmlFor={`activity-title-${group.id}`}>Название работы</Label>
+                            <Input
+                              id={`activity-title-${group.id}`}
+                              value={group.activityTitle}
+                              onChange={(event) => updateScreenshotGroup(group.id, { activityTitle: event.target.value })}
+                              placeholder="Например: №542, Проверка локомотивов"
+                            />
+                          </div>
+                        </div>
                         {reviewFlags.length > 0 && (
                           <div className="mt-3 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
                             <p className="font-medium">Перепроверить</p>
@@ -4503,7 +4521,7 @@ export function ReportGenerationSection() {
                     )
                   })}
                 </div>
-                {currentUploadTarget === "weekly" && screenshotAnalysis.groups.length > 0 && !selectedScreenshotGroup && (
+                {currentUploadTarget === "weekly" && screenshotAnalysis.groups.length > 0 && (
                   <Button
                     type="button"
                     onClick={uploadAllScreenshotGroups}
@@ -4525,7 +4543,7 @@ export function ReportGenerationSection() {
                   Повторить проверку
                 </Button>
               </div>
-            ) : currentUploadTarget === "weekly" && screenshotAnalysis && !selectedScreenshotGroup
+            ) : currentUploadTarget === "weekly" && screenshotAnalysis
               ? null
               : currentUploadTarget === "pto" || currentUploadTarget === "cdud" ? (
               <div className="space-y-2">
@@ -4626,7 +4644,6 @@ export function ReportGenerationSection() {
                 setShowTitleDialog(false)
                 setPendingFiles([])
                 setScreenshotAnalysis(null)
-                setSelectedScreenshotGroup(null)
                 setEntryTitle("")
                 setActivityType("")
                 setCustomActivityType("")
@@ -4639,14 +4656,16 @@ export function ReportGenerationSection() {
             >
               Отмена
             </Button>
-            <Button
-              onClick={handleConfirmUpload}
-              disabled={isUploading || isAnalyzingScreenshots || isUploadingAnalyzedGroups || !entryTitle}
-              className="text-white"
-              style={{ backgroundColor: getTieColor() }}
-            >
-              {isUploading ? "Загрузка..." : currentUploadTarget === "weekly" ? "Загрузить выбранное" : "Загрузить"}
-            </Button>
+            {!(currentUploadTarget === "weekly" && screenshotAnalysis) && (
+              <Button
+                onClick={handleConfirmUpload}
+                disabled={isUploading || isAnalyzingScreenshots || isUploadingAnalyzedGroups || !entryTitle}
+                className="text-white"
+                style={{ backgroundColor: getTieColor() }}
+              >
+                {isUploading ? "Загрузка..." : currentUploadTarget === "weekly" ? "Загрузить выбранное" : "Загрузить"}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
