@@ -703,6 +703,13 @@ export function ReportGenerationSection() {
     },
     { revalidateOnFocus: false },
   )
+  const ownGlobalWeeklyEntries = (globalWeeklyReports ?? []).filter(
+    (entry) => entry.userNickname === currentUser?.nickname,
+  )
+  const weeklyWorkEntries = [
+    ...reportData.workEntries,
+    ...ownGlobalWeeklyEntries.filter((entry) => !reportData.workEntries.some((localEntry) => localEntry.id === entry.id)),
+  ]
   const reportPeriod = {
     start: parseReportDate(leaderReportData.dateFrom) ?? "",
     end: parseReportDate(leaderReportData.dateTo) ?? "",
@@ -1016,7 +1023,9 @@ export function ReportGenerationSection() {
     return batches
   }
 
-  const analyzeScreenshots = async (filesToAnalyze: File[] = pendingFiles) => {
+  const analyzeScreenshots = async (filesToAnalyze: File[] = pendingFiles, preserveExisting = false) => {
+    const previousAnalysis = preserveExisting ? screenshotAnalysis : null
+    const analysisRunId = Date.now()
     setScreenshotAnalysis(null)
     setSelectedScreenshotGroup(null)
     const imageFiles = filesToAnalyze.filter((file) => file.type.startsWith("image/"))
@@ -1084,7 +1093,7 @@ export function ReportGenerationSection() {
 
           for (const item of batchScreenshots) {
             const index = batch.startIndex + item.index
-            const groupId = `batch-${batchIndex}-${item.groupId}`
+            const groupId = `run-${analysisRunId}-batch-${batchIndex}-${item.groupId}`
             const previousGroupId = groupByScreenshotIndex.get(index)
             if (previousGroupId) joinGroups(previousGroupId, groupId)
             groupByScreenshotIndex.set(index, groupId)
@@ -1103,6 +1112,13 @@ export function ReportGenerationSection() {
       }
 
       if (!analysisWeek || screenshotByIndex.size === 0) {
+        if (previousAnalysis) {
+          setScreenshotAnalysis({
+            ...previousAnalysis,
+            failedBatches: preserveExisting ? failedBatches : [...(previousAnalysis.failedBatches ?? []), ...failedBatches],
+          })
+          return
+        }
         throw new Error(failedBatches.join("; ") || "Не удалось получить период отчёта из ответа ИИ.")
       }
 
@@ -1184,8 +1200,18 @@ export function ReportGenerationSection() {
       })
       const analyzedFiles = new Set(screenshots.map((item) => item.file))
       const unprocessedImages = imageFiles.filter((file) => !analyzedFiles.has(file))
-      setPendingFiles(filesToAnalyze)
-      setScreenshotAnalysis({ week: analysisWeek, screenshots, groups, failedBatches, unprocessedFiles: unprocessedImages })
+      const remainingPreviousFiles = (previousAnalysis?.unprocessedFiles ?? []).filter((file) => !filesToAnalyze.includes(file))
+      const combinedScreenshots = [...(previousAnalysis?.screenshots ?? []), ...screenshots]
+      const combinedGroups = [...(previousAnalysis?.groups ?? []), ...groups]
+      const remainingUnprocessedFiles = [...remainingPreviousFiles, ...unprocessedImages]
+      setPendingFiles(preserveExisting ? pendingFiles : filesToAnalyze)
+      setScreenshotAnalysis({
+        week: analysisWeek,
+        screenshots: combinedScreenshots,
+        groups: combinedGroups,
+        failedBatches: preserveExisting ? failedBatches : [...(previousAnalysis?.failedBatches ?? []), ...failedBatches],
+        unprocessedFiles: remainingUnprocessedFiles,
+      })
       if (failedBatches.length > 0 || unprocessedImages.length > 0) {
         toast({
           title: "Анализ выполнен частично",
@@ -1194,6 +1220,7 @@ export function ReportGenerationSection() {
         })
       }
     } catch (error) {
+      if (previousAnalysis) setScreenshotAnalysis(previousAnalysis)
       toast({
         title: "Не удалось проверить скриншоты",
         description: error instanceof Error ? error.message : "Попробуйте отправить меньше изображений.",
@@ -1618,7 +1645,7 @@ export function ReportGenerationSection() {
     report += `Еженедельный отчёт.\n- Я, ${reportData.fullName}, находящийся в должности ${position}, прошу вас рассмотреть мой еженедельный отчёт за период с ${formatDate(reportData.dateFrom)} по ${formatDate(reportData.dateTo)}.\n\n`
     report += `Отчёт о проделанной работе.\n\n`
 
-    reportData.workEntries.forEach((entry, index) => {
+    weeklyWorkEntries.forEach((entry, index) => {
       report += `${index + 1}. ${entry.title} - ${formatFolderUrls(entry.folderUrl)}\n`
     })
 
@@ -2796,17 +2823,17 @@ export function ReportGenerationSection() {
             className={`border-2 rounded-2xl ${theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"}`}
           >
             <CardHeader>
-              <CardTitle>Проделанная работа ({reportData.workEntries.length})</CardTitle>
+              <CardTitle>Проделанная работа ({weeklyWorkEntries.length})</CardTitle>
               <CardDescription>
-                {reportData.workEntries.length > 0
+                {weeklyWorkEntries.length > 0
                   ? "Загруженные записи о выполненной работе"
                   : "Здесь будут отображаться загруженные записи о работе"}
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {reportData.workEntries.length > 0 ? (
+              {weeklyWorkEntries.length > 0 ? (
                 <Accordion type="single" collapsible className="space-y-3">
-                  {reportData.workEntries.map((entry, index) => (
+                  {weeklyWorkEntries.map((entry, index) => (
                     <AccordionItem
                       key={entry.id}
                       value={entry.id}
@@ -4283,7 +4310,7 @@ export function ReportGenerationSection() {
       {/* Upload Dialog */}
       <Dialog open={showTitleDialog} onOpenChange={setShowTitleDialog}>
         <DialogContent
-          className={`w-[min(92vw,36rem)] max-h-[min(88dvh,52rem)] overflow-y-auto overscroll-contain ${theme.mode === "dark" ? "bg-[#0f1419] border-white/10" : "bg-white border-gray-200"}`}
+          className={`w-[min(94vw,56rem)] max-h-[min(88dvh,52rem)] overflow-y-auto overscroll-contain ${theme.mode === "dark" ? "bg-[#0f1419] border-white/10" : "bg-white border-gray-200"}`}
         >
           <DialogHeader>
             <DialogTitle className={theme.mode === "dark" ? "text-white" : "text-gray-900"}>
@@ -4384,8 +4411,43 @@ export function ReportGenerationSection() {
                   <p className="text-xs text-muted-foreground">Неделя по Москве: {screenshotAnalysis.week.start} — {screenshotAnalysis.week.end}.</p>
                 </div>
                 {screenshotAnalysis.unprocessedFiles && screenshotAnalysis.unprocessedFiles.length > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-                    <p className="text-xs text-muted-foreground">Не обработано скриншотов: {screenshotAnalysis.unprocessedFiles.length}. После загрузки готовых групп их можно перепроверить отдельно.</p>
+                  <div className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-muted-foreground">
+                        Не обработано скриншотов: {screenshotAnalysis.unprocessedFiles.length}. Можно повторить только эти файлы или исключить ненужные.
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void analyzeScreenshots(screenshotAnalysis.unprocessedFiles, true)}
+                        disabled={isAnalyzingScreenshots || isUploading || isUploadingAnalyzedGroups}
+                      >
+                        {isAnalyzingScreenshots ? "Проверяю…" : "Повторить для неразобранных"}
+                      </Button>
+                    </div>
+                    <ul className="flex flex-col gap-2">
+                      {screenshotAnalysis.unprocessedFiles.map((file) => (
+                        <li key={`${file.name}-${file.lastModified}`} className="flex items-center justify-between gap-3 rounded-md bg-background/70 px-3 py-2 text-xs">
+                          <span className="truncate">{file.name}</span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Исключить ${file.name}`}
+                            onClick={() => {
+                              setScreenshotAnalysis((current) => current ? {
+                                ...current,
+                                unprocessedFiles: (current.unprocessedFiles ?? []).filter((item) => item !== file),
+                              } : null)
+                              setPendingFiles((current) => current.filter((item) => item !== file))
+                            }}
+                          >
+                            <X />
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
                 {screenshotAnalysis.failedBatches && screenshotAnalysis.failedBatches.length > 0 && (
@@ -4405,9 +4467,29 @@ export function ReportGenerationSection() {
                               {group.screenshots.length} скриншота{group.expectedShots ? ` из ${group.expectedShots}` : ""}
                             </p>
                           </div>
-                          <Button type="button" size="sm" variant="outline" onClick={() => selectScreenshotGroup(group)}>
-                            Выбрать группу
-                          </Button>
+                          <div className="flex shrink-0 flex-wrap gap-2">
+                            <Button type="button" size="sm" variant="outline" onClick={() => selectScreenshotGroup(group)}>
+                              Выбрать эту группу
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              aria-label={`Исключить группу ${group.activityTitle}`}
+                              onClick={() => {
+                                setScreenshotAnalysis((current) => current ? {
+                                  ...current,
+                                  groups: current.groups.filter((item) => item.id !== group.id),
+                                  screenshots: current.screenshots.filter((item) => item.groupId !== group.id),
+                                } : null)
+                                setPendingFiles((current) => current.filter(
+                                  (file) => !group.screenshots.some((item) => item.file === file),
+                                ))
+                              }}
+                            >
+                              <Trash2 />
+                            </Button>
+                          </div>
                         </div>
                         {reviewFlags.length > 0 && (
                           <div className="mt-3 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
@@ -4432,7 +4514,7 @@ export function ReportGenerationSection() {
                     {isUploadingAnalyzedGroups ? "Загружаю группы…" : `Разложить и загрузить все группы (${screenshotAnalysis.groups.length})`}
                   </Button>
                 )}
-                <p className="text-xs text-muted-foreground">Замечания не блокируют загрузку. При ошибке ИИ исправьте данные в группе перед загрузкой.</p>
+                <p className="text-xs text-muted-foreground">Выбирайте или исключайте каждую лекцию прямо в её карточке. Замечания не блокируют загрузку.</p>
               </section>
             )}
             {currentUploadTarget === "weekly" && pendingFiles.some((file) => file.type.startsWith("image/")) && !screenshotAnalysis ? (
