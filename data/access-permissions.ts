@@ -100,6 +100,7 @@ export function canAccessConfiguredSection(
   secondaryRole?: string
 ): boolean {
   if (isTechAdminRole(role, secondaryRole)) return true
+  if (sectionId !== "bug-report" && hasAssignedRole(role, secondaryRole, "Администратор")) return true
 
   const def = permissions[sectionId]
   if (!def) return true
