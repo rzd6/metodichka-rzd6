@@ -270,6 +270,9 @@ export function AdminSection() {
     window.dispatchEvent(new Event("userDataUpdated"))
   }
 
+  const getAvailablePositions = (roles: UserRole[]): string[] =>
+    [...new Set(roles.flatMap((role) => POSITIONS_BY_ROLE[role] ?? []))]
+
   const getAvailableRoles = (): UserRole[] => {
     if (!currentUser) return []
     if (isCurrentTechAdmin()) {
@@ -977,7 +980,7 @@ export function AdminSection() {
                       <SelectValue placeholder="Выберите должность" />
                     </SelectTrigger>
                     <SelectContent>
-                      {(POSITIONS_BY_ROLE[newRole] ?? []).map((position) => (
+                      {getAvailablePositions(newRoles).map((position) => (
                         <SelectItem key={position} value={position}>
                           {position}
                         </SelectItem>
@@ -1133,7 +1136,7 @@ export function AdminSection() {
                         )}
                         {/* Должность — доступна если для этой роли есть список */}
                         {(() => {
-                          const positions: string[] = POSITIONS_BY_ROLE[editRole as keyof typeof POSITIONS_BY_ROLE] ?? []
+                          const positions = getAvailablePositions(editRoles)
                           if (positions.length === 0) return null
                           return (
                             <Select value={editPosition} onValueChange={setEditPosition}>
