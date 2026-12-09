@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { google } from "googleapis"
 import { GoogleAuth } from "google-auth-library"
 import { getSupabaseServer } from "@/lib/supabase-server"
-import { getAssignedRoles, normalizeStoredRole } from "@/data/roles"
+import { getAssignedRoles, getLegacySecondaryRole, normalizeStoredRole, type UserRole } from "@/data/roles"
 
 const SPREADSHEET_ID = "1CnTpA7Xj7T5Tsofw_oq9S9FldU_AnOd_oiGMLPigEEg"
 const DEV_NICKNAME = "v0_dev_rzd"
@@ -403,9 +403,9 @@ export async function GET() {
       }
     }
 
-    // Delete accounts absent from the sheet (except dev & Тех. Администратор)
-    // Deletion is deferred: only remove if the account has been absent for 3+ minutes.
-    // This prevents accidental deletion when accounts are temporarily moved in the sheet.
+    // Only these roles are owned by Google Sheets. Other account roles must survive
+    // when a person is removed from the spreadsheet.
+    const SHEET_MANAGED_ROLES = new Set<UserRole>(["ПТО", "ЦдУД", "Старший Состав", "Заместитель", "Руководство"])
     const THREE_MINUTES_MS = 3 * 60 * 1000
 
     for (const [nickname, dbUser] of dbByNickname.entries()) {
@@ -414,25 +414,42 @@ export async function GET() {
 
       if (!sheetNicknames.has(nickname)) {
         const absentSince: string | null = dbUser.absent_since ?? null
+        const assignedRoles = getAssignedRoles(normalizeStoredRole(String(dbUser.position ?? "")), dbUser.secondary_role ?? undefined)
+        const sheetRoles = assignedRoles.filter((role) => SHEET_MANAGED_ROLES.has(role))
+
+        if (sheetRoles.length === 0) {
+          // This account has no spreadsheet-managed role (for example, administrator-only).
+          if (absentSince) await db.from("users").update({ absent_since: null }).eq("id", dbUser.id)
+          continue
+        }
 
         if (!absentSince) {
-          // First time seeing this account absent — mark the time, do NOT delete yet
           await db.from("users").update({ absent_since: new Date().toISOString() }).eq("id", dbUser.id)
         } else if (Date.now() - new Date(absentSince).getTime() >= THREE_MINUTES_MS) {
-          // Been absent for 3+ minutes — safe to delete
-          await db.from("users").delete().eq("id", dbUser.id)
-          stats.deleted++
-          await logSyncAction(
-            db,
-            "delete",
-            { id: dbUser.id, nickname },
-            dbUser.position_title || dbUser.position || null,
-            null
-          )
+          const remainingRoles = assignedRoles.filter((role) => !SHEET_MANAGED_ROLES.has(role))
+          if (remainingRoles.length === 0) {
+            await db.from("users").delete().eq("id", dbUser.id)
+            stats.deleted++
+            await logSyncAction(db, "delete", { id: dbUser.id, nickname }, dbUser.position_title || dbUser.position || null, null)
+          } else {
+            const primaryRole = [...remainingRoles].sort((left, right) => ROLE_RANK[right] - ROLE_RANK[left])[0]
+            const legacySecondaryRole = getLegacySecondaryRole(dbUser.secondary_role ?? undefined)
+            const { error: revokeError } = await db.from("users").update({
+              position: primaryRole,
+              rank: Math.round(ROLE_RANK[primaryRole] ?? 1),
+              secondary_role: JSON.stringify({ version: 1, roles: remainingRoles, secondaryRole: legacySecondaryRole ?? null }),
+              position_title: null,
+              absent_since: null,
+              updated_at: new Date().toISOString(),
+            }).eq("id", dbUser.id)
+            if (revokeError) throw revokeError
+            stats.updated++
+            for (const removedRole of sheetRoles) {
+              await logSyncAction(db, "role_change", { id: dbUser.id, nickname }, removedRole, null)
+            }
+          }
         }
-        // else: still within the grace period — skip
       } else {
-        // Account is present in the sheet — clear any pending absent marker
         await db.from("users").update({ absent_since: null }).eq("id", dbUser.id).not("absent_since", "is", null)
       }
     }

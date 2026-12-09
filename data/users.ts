@@ -285,7 +285,7 @@ export async function getAllUsers(forceRefresh = false): Promise<User[]> {
 
 function getRankFromRole(role: UserRole): number {
   const rankMap: Record<UserRole, number> = {
-    Администратор: 8.5,
+    Администратор: 8,
     Руководство: 9,
     Заместитель: 8,
     "Старший Состав": 7,
