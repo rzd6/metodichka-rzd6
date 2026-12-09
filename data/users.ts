@@ -51,7 +51,8 @@ export function setCachedSectionPermissions(perms: typeof cachedPermissions) {
 }
 
 function rowToUser(row: Record<string, unknown>): User {
-  const role = normalizeStoredRole(String(row.position ?? row.role ?? "ЦдУД"))
+  const storedPosition = String(row.position ?? row.role ?? "ЦдУД")
+  const role = normalizeStoredRole(storedPosition)
   const storedSecondaryRole = row.secondary_role ? String(row.secondary_role) : undefined
   const roles = getAssignedRoles(role, storedSecondaryRole)
   return {
@@ -68,7 +69,11 @@ function rowToUser(row: Record<string, unknown>): User {
     secondaryRole: storedSecondaryRole,
     reportTag: row.report_tag ? String(row.report_tag) : undefined,
     gender: row.gender === "female" ? "female" : "male",
-    position: row.position_title ? String(row.position_title) : undefined,
+    position: row.position_title
+      ? String(row.position_title)
+      : storedPosition !== role
+        ? storedPosition.replace(/^\[.*?\]\s*/, "").trim()
+        : undefined,
     isDefaultPassword: row.is_default_password === true || row.is_default_password === "true",
     medicalCard: row.medical_card ? String(row.medical_card) : undefined,
   }
@@ -285,7 +290,7 @@ export async function getAllUsers(forceRefresh = false): Promise<User[]> {
 
 function getRankFromRole(role: UserRole): number {
   const rankMap: Record<UserRole, number> = {
-    Администратор: 8,
+    Администратор: 9,
     Руководство: 9,
     Заместитель: 8,
     "Старший Состав": 7,
