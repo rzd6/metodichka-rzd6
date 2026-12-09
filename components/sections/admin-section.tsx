@@ -655,10 +655,10 @@ export function AdminSection() {
     )
   }
 
-  const isTechAdminUser = isCurrentTechAdmin()
+  const canAccessAllManagementTabs = isCurrentTechAdmin() || (!!currentUser && userHasRole(currentUser, "Администратор"))
 
   // If showing a non-accounts tab that needs full-page editor, render separately
-  if (activeTab === "builtin" && isTechAdminUser) {
+  if (activeTab === "builtin" && canAccessAllManagementTabs) {
     return (
       <div className="space-y-3 opacity-95">
         <div className="flex gap-1 p-1 rounded-xl border" style={{ borderColor: getTieColor() + "30", backgroundColor: theme.mode === "dark" ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)" }}>
@@ -704,7 +704,7 @@ export function AdminSection() {
     )
   }
 
-  if (activeTab === "staff-log" && isTechAdminUser) {
+  if (activeTab === "staff-log" && canAccessAllManagementTabs) {
     return (
       <div className="space-y-3 opacity-95">
         {/* Tab bar */}
@@ -733,7 +733,7 @@ export function AdminSection() {
   return (
     <div className="space-y-3 opacity-95">
       {/* Tab bar — only for tech admins */}
-      {isTechAdminUser && (
+      {canAccessAllManagementTabs && (
         <div className="flex gap-1 p-1 rounded-xl border" style={{ borderColor: getTieColor() + "30", backgroundColor: theme.mode === "dark" ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)" }}>
           {[
             { id: "accounts" as const, label: "Аккаунты", icon: Users },
