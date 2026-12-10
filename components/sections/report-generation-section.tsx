@@ -648,6 +648,7 @@ export function ReportGenerationSection() {
   const [isAnalyzingScreenshots, setIsAnalyzingScreenshots] = useState(false)
   const [analysisProgress, setAnalysisProgress] = useState<{ completed: number; total: number } | null>(null)
   const [isUploadingAnalyzedGroups, setIsUploadingAnalyzedGroups] = useState(false)
+  const [uploadingScreenshotGroupId, setUploadingScreenshotGroupId] = useState<string | null>(null)
   const [entryTitle, setEntryTitle] = useState("")
   const [activityType, setActivityType] = useState("")
   const [customActivityType, setCustomActivityType] = useState("") // Added state for custom activity type
@@ -1239,8 +1240,8 @@ export function ReportGenerationSection() {
   }
 
   const uploadScreenshotGroup = async (group: ScreenshotAnalysisGroup) => {
-    if (!screenshotAnalysis || isUploading || isUploadingAnalyzedGroups) return
-    setIsUploadingAnalyzedGroups(true)
+    if (!screenshotAnalysis || isUploading || isUploadingAnalyzedGroups || uploadingScreenshotGroupId) return
+    setUploadingScreenshotGroupId(group.id)
     try {
       const uploaded = await addEntry(group.screenshots.map((item) => item.file), "weekly", {
         title: group.activityTitle,
@@ -1261,7 +1262,7 @@ export function ReportGenerationSection() {
         setShowTitleDialog(false)
       }
     } finally {
-      setIsUploadingAnalyzedGroups(false)
+      setUploadingScreenshotGroupId(null)
     }
   }
 
@@ -4447,7 +4448,7 @@ export function ReportGenerationSection() {
                     const reviewFlags = getScreenshotReviewFlags(group.screenshots, group.expectedShots, screenshotAnalysis.week)
                     return (
                       <article key={group.id} className="rounded-lg border bg-background/70 p-3">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex flex-col gap-3">
                           <div>
                             <p className="text-sm font-medium">
                               {groupIndex + 1}. {group.activityType} — {group.activityTitle}
@@ -4456,22 +4457,25 @@ export function ReportGenerationSection() {
                               {group.screenshots.length} скриншота{group.expectedShots ? ` из ${group.expectedShots}` : ""}
                             </p>
                           </div>
-                          <div className="flex shrink-0 flex-wrap gap-2">
+                          <div className="flex items-center gap-2">
                             <Button
                               type="button"
                               size="sm"
                               onClick={() => void uploadScreenshotGroup(group)}
-                              disabled={isUploading || isUploadingAnalyzedGroups || !group.activityType || !group.activityTitle.trim()}
-                              className="text-white"
+                              disabled={isUploading || isUploadingAnalyzedGroups || Boolean(uploadingScreenshotGroupId) || !group.activityType || !group.activityTitle.trim()}
+                              className="flex-1 text-white sm:flex-none"
                               style={{ backgroundColor: getTieColor() }}
                             >
-                              {isUploadingAnalyzedGroups ? "Загружаю…" : "Загрузить эту лекцию"}
+                              {uploadingScreenshotGroupId === group.id
+                                ? <><LoaderCircle data-icon="inline-start" className="animate-spin" />Загружаю…</>
+                                : "Загрузить эту лекцию"}
                             </Button>
                             <Button
                               type="button"
                               size="icon"
                               variant="ghost"
                               aria-label={`Исключить группу ${group.activityTitle}`}
+                              disabled={isUploading || isUploadingAnalyzedGroups || Boolean(uploadingScreenshotGroupId)}
                               onClick={() => {
                                 setScreenshotAnalysis((current) => current ? {
                                   ...current,
@@ -4510,8 +4514,12 @@ export function ReportGenerationSection() {
                           </div>
                         </div>
                         {reviewFlags.length > 0 && (
-                          <div className="mt-3 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-                            <p className="font-medium">Перепроверить</p>
+                          <div
+                            role="note"
+                            aria-label="Замечания к скриншотам"
+                            className={`mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm ${theme.mode === "dark" ? "text-amber-200" : "text-amber-950"}`}
+                          >
+                            <p className="font-semibold">Проверьте перед загрузкой</p>
                             <ul className="mt-1 flex flex-col gap-1">
                               {reviewFlags.map((flag) => <li key={flag}>{flag}</li>)}
                             </ul>
@@ -4525,7 +4533,7 @@ export function ReportGenerationSection() {
                   <Button
                     type="button"
                     onClick={uploadAllScreenshotGroups}
-                    disabled={isUploading || isUploadingAnalyzedGroups || isAnalyzingScreenshots}
+                    disabled={isUploading || isUploadingAnalyzedGroups || Boolean(uploadingScreenshotGroupId) || isAnalyzingScreenshots}
                     className="w-full text-white"
                     style={{ backgroundColor: getTieColor() }}
                   >
