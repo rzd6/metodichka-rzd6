@@ -64,11 +64,12 @@ const ACTIVITY_TYPES = [
   "Сопровождение рейса",
   "Экзамен",
   "Открытое собеседование",
-  "Маркеры",
   "Дежурство на станции",
   "Дежурство на переезде",
-  "РП уборка",
-  "Тех. осмотр поезда",
+  "Индивидуальное собеседование по электронному заявлению",
+  "Помощь в проведении открытого собеседования",
+  "Заранее подготовленное мероприятие",
+  "RP-мероприятие для сотрудника",
 ] as const
 
 type ScreenshotAnalysisItem = {
@@ -220,29 +221,69 @@ function isWithinReportPeriod(date: string | null, start: string, end: string): 
   return Boolean(date && date >= start && date <= end)
 }
 
+function getEvidenceRule(activityType: string, title: string, screenshots: ScreenshotAnalysisItem[] = []) {
+  const normalized = `${activityType} ${title} ${screenshots.map((item) => item.chatExcerpt ?? "").join(" ")}`.toLowerCase()
+  if (normalized.includes("открытое собеседован") || normalized.includes("помощь в проведении открытого собеседован")) {
+    return { min: 7, max: 7, label: "7 (3 ожидание, 1 начало, 2 процесс, 1 конец)" }
+  }
+  if (normalized.includes("дежурств")) return { min: 4, max: 4, label: "4 скриншота с интервалом не менее 10 минут" }
+  if (normalized.includes("экзамен")) {
+    return /практическ|практик/.test(normalized)
+      ? { min: 4, max: 4, label: "4 (начало, отправление, прибытие, конец)" }
+      : { min: 2, max: 2, label: "2 (начало и конец; практический — 4)" }
+  }
+  if (normalized.includes("автономн")) return { min: 1, max: 2, label: "1–2 (сдача поезда / выезд из депо и сдача поезда)" }
+  if (normalized.includes("сопровожд") || normalized.includes("рейс с диспетчером")) return { min: 2, max: 2, label: "2 (доклады о рейсе)" }
+  if (normalized.includes("лекц") || normalized.includes("трениров")) return { min: 2, max: 2, label: "2 (начало и конец)" }
+  if (normalized.includes("мероприят")) return { min: 3, max: 3, label: "3 (начало, середина и конец)" }
+  return null
+}
+
+function isEvidenceCountValid(activityType: string, title: string, screenshots: ScreenshotAnalysisItem[]) {
+  const rule = getEvidenceRule(activityType, title, screenshots)
+  if (rule && (screenshots.length < rule.min || screenshots.length > rule.max)) return false
+  if (`${activityType} ${title}`.toLowerCase().includes("дежурств")) {
+    const timestamps = screenshots
+      .map((item) => item.capturedDate && item.capturedTime ? Date.parse(`${item.capturedDate}T${item.capturedTime}:00Z`) : NaN)
+      .sort((a, b) => a - b)
+    return timestamps.length === screenshots.length && timestamps.every(Number.isFinite)
+      && timestamps.every((time, index) => index === 0 || time - timestamps[index - 1] >= 10 * 60_000)
+  }
+  return true
+}
+
 function getScreenshotReviewFlags(
   screenshots: ScreenshotAnalysisItem[],
   expectedShots: number | null,
   week: { start: string; end: string },
 ): string[] {
   const flags: string[] = []
+  const first = screenshots[0]
+  const evidence = first ? getEvidenceRule(first.activityType, first.activityTitle, screenshots) : null
   if (screenshots.some((item) => !item.capturedDate || !item.capturedTime || (!item.hudTimeVisible && !item.chatTimestampVisible))) {
     flags.push("Не удалось найти дату и время над HUD или /timestamp в чате")
   }
   if (screenshots.some((item) => item.capturedDate && !isWithinReportPeriod(item.capturedDate, week.start, week.end))) {
     flags.push("Дата скриншота вне недели отчёта")
   }
-  if (screenshots.some((item) => !item.serverSignatureVisible)) {
-    flags.push("Не удалось проверить подпись сервера")
-  }
+  if (screenshots.some((item) => !item.serverSignatureVisible)) flags.push("Не удалось проверить подпись сервера")
   if (screenshots.some((item) => item.activityType.toLowerCase().startsWith("лекц") && !item.requiredChatPhraseVisible)) {
     flags.push("Не подтверждена фраза начала лекции")
   }
   if (screenshots.some((item) => /^название лекции не найдено$/i.test(item.activityTitle.trim()))) {
     flags.push("Не удалось определить название лекции")
   }
-  if (expectedShots !== null && screenshots.length !== expectedShots) {
-    flags.push(`Кадров: ${screenshots.length} из ${expectedShots}`)
+  if (evidence && (screenshots.length < evidence.min || screenshots.length > evidence.max)) {
+    flags.push(`Кадров: ${screenshots.length}; требуется ${evidence.label}`)
+  }
+  if (first && /дежурств/i.test(first.activityType)) {
+    const timestamps = screenshots
+      .map((item) => item.capturedDate && item.capturedTime ? Date.parse(`${item.capturedDate}T${item.capturedTime}:00Z`) : NaN)
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b)
+    if (timestamps.some((time, index) => index > 0 && time - timestamps[index - 1] < 10 * 60_000)) {
+      flags.push("Для дежурства между скриншотами должно пройти не менее 10 минут")
+    }
   }
   if (screenshots.some((item) => item.issues.some((issue) => /неувер|неразбор|нечитаем/i.test(issue)))) {
     flags.push("Распознавание требует ручной проверки")
@@ -317,13 +358,25 @@ const pointValues = [
 const getPointsForActivity = (activityType: string): number => {
   const normalizedActivityType = activityType.toLowerCase()
   for (const pv of pointValues) {
-    if (normalizedActivityType.includes(pv.activity.toLowerCase())) {
-      // For activities with multiple point values (like open interviews), consider the base points.
-      // The logic for calculating additional points (e.g., for hires) would need more specific handling.
-      return pv.points
-    }
+    if (normalizedActivityType.includes(pv.activity.toLowerCase())) return pv.points
   }
   return 0
+}
+
+const getPremiumPerActivity = (activityType: string, title: string, acceptedCount = 0, alreadyDone = 0) => {
+  const normalized = `${activityType} ${title}`.toLowerCase()
+  if (normalized.includes("помощь в проведении открытого собеседования")) return { amount: 20_000, label: "помощь в открытом собеседовании" }
+  if (normalized.includes("индивидуальное собеседование")) return { amount: 20_000, label: "индивидуальное собеседование" }
+  if (normalized.includes("открытое собеседование")) return { amount: 50_000 + Math.max(0, acceptedCount) * 10_000, label: "открытое собеседование" }
+  if (normalized.includes("межфракцион")) return { amount: 40_000, label: "межфракционное мероприятие" }
+  if (normalized.includes("заранее подготовленное мероприятие")) return { amount: 30_000, label: "подготовленное мероприятие" }
+  if (normalized.includes("сопровожд") || normalized.includes("рейс с диспетчером")) return { amount: 10_000, label: "сопровождение рейса (ДНЦ)" }
+  if (normalized.includes("автономн") || normalized.includes("выполнение рейса")) return { amount: 10_000, label: "выполнение рейса (ТЧМ)" }
+  if (normalized.includes("экзамен")) return { amount: 20_000, label: "проведение экзамена" }
+  if (normalized.includes("лекц")) return { amount: alreadyDone < 5 ? 5_000 : 0, label: "лекция (лимит 5)" }
+  if (normalized.includes("трениров")) return { amount: alreadyDone < 5 ? 7_000 : 0, label: "тренировка (лимит 5)" }
+  if (normalized.includes("rp-мероприятие")) return { amount: alreadyDone < 10 ? 4_000 : 0, label: "RP-мероприятие (лимит 10)" }
+  return { amount: 0, label: "" }
 }
 
 const positionToGenitive = (position: string): string => {
@@ -346,6 +399,11 @@ const getActivityTypesFromRequirement = (requirement: string): string[] => {
   const normalizedReq = requirement.toLowerCase().trim()
   const possibleMatches: string[] = []
 
+  if (normalizedReq.includes("индивидуальн") && normalizedReq.includes("собеседован")) return ["индивидуальное собеседование по электронному заявлению"]
+  if (normalizedReq.includes("помощь") && normalizedReq.includes("собеседован")) return ["помощь в проведении открытого собеседования"]
+  if (normalizedReq.includes("подготовленн") && normalizedReq.includes("мероприяти")) return ["заранее подготовленное мероприятие"]
+  if (normalizedReq.includes("rp-мероприяти")) return ["rp-мероприятие для сотрудника"]
+
   const activityMappings: { [key: string]: string[] } = {
     "лекция про объекты железной дороги": ["лекция про объекты железной дороги"],
     "лекции про объекты железной дороги": ["лекция про объекты железной дороги"],
@@ -360,10 +418,12 @@ const getActivityTypesFromRequirement = (requirement: string): string[] => {
     "поездной рейс": ["поездной рейс"],
     экзамен: ["экзамен"],
     собеседование: ["собеседование", "открытое собеседование", "индивидуальное собеседование"],
-    "маркер/метка": ["маркеры", "метки"],
     "отстоять на станции": ["отстоять на станции", "отстоять на переезде"],
     "сопроводить рейс": ["сопровождение рейса"],
-    "рп уборка": ["рп уборка"],
+    "индивидуальное собеседование": ["индивидуальное собеседование по электронному заявлению"],
+    "помощь в проведении открытого собеседования": ["помощь в проведении открытого собеседования"],
+    "подготовленное мероприятие": ["заранее подготовленное мероприятие"],
+    "rp-мероприятие": ["rp-мероприятие для сотрудника"],
     мероприятие: ["мероприятие", "общее мероприятие"],
   }
 
@@ -492,6 +552,19 @@ const getActivityTypeFromRequirement = (requirement: string): string => {
   const req = requirement.toLowerCase()
 
   // Map requirement to activity types based on keywords
+  if (req.includes("тех.") && req.includes("осмотр") && req.includes("мероприят")) {
+    return "Мероприятие по тех. осмотру поездов"
+  }
+  if (req.includes("индивидуальн") && req.includes("собеседован")) {
+    return "Индивидуальное собеседование по электронному заявлению"
+  }
+  if (req.includes("помощь") && req.includes("собеседован")) {
+    return "Помощь в проведении открытого собеседования"
+  }
+  if (req.includes("подготовленн") && req.includes("мероприяти")) {
+    return "Заранее подготовленное мероприятие"
+  }
+  if (req.includes("rp-мероприяти")) return "RP-мероприятие для сотрудника"
   if (req.includes("собеседован")) {
     return "Открытое собеседование"
   }
@@ -649,6 +722,7 @@ export function ReportGenerationSection() {
   const [analysisProgress, setAnalysisProgress] = useState<{ completed: number; total: number } | null>(null)
   const [isUploadingAnalyzedGroups, setIsUploadingAnalyzedGroups] = useState(false)
   const [uploadingScreenshotGroupId, setUploadingScreenshotGroupId] = useState<string | null>(null)
+  const [acceptedCountByGroup, setAcceptedCountByGroup] = useState<Record<string, number>>({})
   const [entryTitle, setEntryTitle] = useState("")
   const [activityType, setActivityType] = useState("")
   const [customActivityType, setCustomActivityType] = useState("") // Added state for custom activity type
@@ -1023,7 +1097,7 @@ export function ReportGenerationSection() {
   }
 
   const analyzeScreenshots = async (filesToAnalyze: File[] = pendingFiles, preserveExisting = false) => {
-    const previousAnalysis = preserveExisting ? screenshotAnalysis : null
+    const previousAnalysis = screenshotAnalysis
     const analysisRunId = Date.now()
     setScreenshotAnalysis(null)
     const imageFiles = filesToAnalyze.filter((file) => file.type.startsWith("image/"))
@@ -1199,8 +1273,8 @@ export function ReportGenerationSection() {
       const analyzedFiles = new Set(screenshots.map((item) => item.file))
       const unprocessedImages = imageFiles.filter((file) => !analyzedFiles.has(file))
       const remainingPreviousFiles = (previousAnalysis?.unprocessedFiles ?? []).filter((file) => !filesToAnalyze.includes(file))
-      const combinedScreenshots = [...(previousAnalysis?.screenshots ?? []), ...screenshots]
-      const combinedGroups = [...(previousAnalysis?.groups ?? []), ...groups]
+      const combinedScreenshots = preserveExisting ? [...(previousAnalysis?.screenshots ?? []), ...screenshots] : screenshots
+      const combinedGroups = preserveExisting ? [...(previousAnalysis?.groups ?? []), ...groups] : groups
       const remainingUnprocessedFiles = [...remainingPreviousFiles, ...unprocessedImages]
       setPendingFiles(preserveExisting ? pendingFiles : filesToAnalyze)
       setScreenshotAnalysis({
@@ -1241,6 +1315,10 @@ export function ReportGenerationSection() {
 
   const uploadScreenshotGroup = async (group: ScreenshotAnalysisGroup) => {
     if (!screenshotAnalysis || isUploading || isUploadingAnalyzedGroups || uploadingScreenshotGroupId) return
+    if (!isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots)) {
+      toast({ title: "Активность пока неполная", description: `Для этой активности нужно ${getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)?.label ?? "больше доказательств"}. Добавьте недостающие скриншоты перед загрузкой.`, variant: "destructive" })
+      return
+    }
     setUploadingScreenshotGroupId(group.id)
     try {
       const uploaded = await addEntry(group.screenshots.map((item) => item.file), "weekly", {
@@ -1249,7 +1327,12 @@ export function ReportGenerationSection() {
         keepDialogOpen: true,
         silent: true,
         screenshotDates: group.screenshots.map((item) => item.capturedDate).filter((date): date is string => Boolean(date)),
-        reviewFlags: getScreenshotReviewFlags(group.screenshots, group.expectedShots, screenshotAnalysis.week),
+        reviewFlags: [
+          ...getScreenshotReviewFlags(group.screenshots, group.expectedShots, screenshotAnalysis.week),
+          ...(getPremiumEstimateForGroup(group, screenshotAnalysis.groups.findIndex((item) => item.id === group.id)).amount > 0
+            ? [`Расчётная премия: ${getPremiumEstimateForGroup(group, screenshotAnalysis.groups.findIndex((item) => item.id === group.id)).amount.toLocaleString("ru-RU")} ₽`]
+            : []),
+        ],
       })
       if (!uploaded) return
       setScreenshotAnalysis((current) => {
@@ -1271,8 +1354,14 @@ export function ReportGenerationSection() {
     target: typeof currentUploadTarget,
     week: { start: string; end: string },
   ) => {
+    const incompleteGroups = groups.filter((group) => !isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots))
+    if (incompleteGroups.length > 0) {
+      toast({ title: "Есть незавершённые активности", description: `Дополните ${incompleteGroups.length} группу(ы) скриншотами до требуемого количества.`, variant: "destructive" })
+      return
+    }
     setIsUploadingAnalyzedGroups(true)
     let uploadedGroups = 0
+    const failedGroups: ScreenshotAnalysisGroup[] = []
     for (const group of groups) {
       const uploaded = await addEntry(group.screenshots.map((item) => item.file), target, {
         title: group.activityTitle,
@@ -1280,14 +1369,30 @@ export function ReportGenerationSection() {
         keepDialogOpen: true,
         silent: true,
         screenshotDates: group.screenshots.map((item) => item.capturedDate).filter((date): date is string => Boolean(date)),
-        reviewFlags: getScreenshotReviewFlags(group.screenshots, group.expectedShots, week),
+        reviewFlags: [
+          ...getScreenshotReviewFlags(group.screenshots, group.expectedShots, week),
+          ...(getPremiumEstimateForGroup(group, groups.indexOf(group)).amount > 0
+            ? [`Расчётная премия: ${getPremiumEstimateForGroup(group, groups.indexOf(group)).amount.toLocaleString("ru-RU")} ₽`]
+            : []),
+        ],
       })
       if (uploaded) uploadedGroups += 1
+      else failedGroups.push(group)
     }
     setIsUploadingAnalyzedGroups(false)
     const unprocessedImages = screenshotAnalysis?.unprocessedFiles ?? []
-    setPendingFiles(unprocessedImages)
-    setScreenshotAnalysis(null)
+    const retainedFiles = [...failedGroups.flatMap((group) => group.screenshots.map((item) => item.file)), ...unprocessedImages]
+    setPendingFiles(retainedFiles)
+    setScreenshotAnalysis((current) => {
+      if (!current || failedGroups.length === 0) return null
+      const retainedIds = new Set(failedGroups.map((group) => group.id))
+      return {
+        ...current,
+        groups: failedGroups,
+        screenshots: current.screenshots.filter((item) => retainedIds.has(item.groupId)),
+        unprocessedFiles: unprocessedImages,
+      }
+    })
     setEntryTitle("")
     setActivityType("")
     setCustomActivityType("")
@@ -1983,7 +2088,7 @@ export function ReportGenerationSection() {
       return matches
     })
 
-    const matchingCount = matchingEntries.reduce((total, entry) => total + Math.max(1, entry.filesCount || 0), 0)
+    const matchingCount = matchingEntries.length
 
     const fulfilled = matchingCount >= requiredCount
     const percentage = requiredCount > 0 ? Math.min((matchingCount / requiredCount) * 100, 100) : 0
@@ -2479,6 +2584,28 @@ export function ReportGenerationSection() {
       void addEntry(pendingFiles, currentUploadTarget)
     }
   }
+
+  const getPremiumEstimateForGroup = (group: ScreenshotAnalysisGroup, groupIndex: number) => {
+    const base = getPremiumPerActivity(group.activityType, group.activityTitle)
+    const isLimitedActivity = /лимит/.test(base.label)
+    const alreadyDone = isLimitedActivity
+      ? reportData.workEntries.filter((entry) => getPremiumPerActivity(entry.activityType, entry.title).label === base.label).length
+        + (screenshotAnalysis?.groups.slice(0, groupIndex).filter((item) => getPremiumPerActivity(item.activityType, item.activityTitle).label === base.label).length ?? 0)
+      : 0
+    return getPremiumPerActivity(group.activityType, group.activityTitle, acceptedCountByGroup[group.id] ?? 0, alreadyDone)
+  }
+
+  const analysisCoversPending = Boolean(screenshotAnalysis
+    && screenshotAnalysis.screenshots.length === pendingFiles.filter((file) => file.type.startsWith("image/")).length
+    && (screenshotAnalysis.unprocessedFiles?.length ?? 0) === 0)
+  const totalPendingPremium = screenshotAnalysis && analysisCoversPending
+    ? screenshotAnalysis.groups.reduce(
+      (total, group, index) => total + (isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots)
+        ? getPremiumEstimateForGroup(group, index).amount
+        : 0),
+      0,
+    )
+    : 0
 
   return (
     <div className="space-y-6 opacity-95">
@@ -4354,7 +4481,6 @@ export function ReportGenerationSection() {
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files?.length) {
-                      setScreenshotAnalysis(null)
                       setPendingFiles((current) => [...current, ...Array.from(e.target.files ?? [])])
                     }
                     e.target.value = ""
@@ -4399,6 +4525,9 @@ export function ReportGenerationSection() {
                 <div>
                   <p className="text-sm font-semibold">AI-проверка и сортировка</p>
                   <p className="text-xs text-muted-foreground">Неделя по Москве: {screenshotAnalysis.week.start} — {screenshotAnalysis.week.end}.</p>
+                  {totalPendingPremium > 0 && (
+                    <p className="mt-1 text-sm font-medium">Предварительная премия за эти активности: {totalPendingPremium.toLocaleString("ru-RU")} ₽</p>
+                  )}
                 </div>
                 {screenshotAnalysis.unprocessedFiles && screenshotAnalysis.unprocessedFiles.length > 0 && (
                   <div className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
@@ -4446,6 +4575,11 @@ export function ReportGenerationSection() {
                 <div className="space-y-2">
                   {screenshotAnalysis.groups.map((group, groupIndex) => {
                     const reviewFlags = getScreenshotReviewFlags(group.screenshots, group.expectedShots, screenshotAnalysis.week)
+                    const evidenceRule = getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)
+                    const isCountIncomplete = Boolean(evidenceRule && group.screenshots.length < evidenceRule.min)
+                    const isGroupIncomplete = !analysisCoversPending || !isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots)
+                    const premiumEstimate = getPremiumEstimateForGroup(group, groupIndex)
+                    const analysisMatchesPending = analysisCoversPending
                     return (
                       <article key={group.id} className="rounded-lg border bg-background/70 p-3">
                         <div className="flex flex-col gap-3">
@@ -4454,21 +4588,30 @@ export function ReportGenerationSection() {
                               {groupIndex + 1}. {group.activityType} — {group.activityTitle || "Название не распознано — впишите вручную"}
                             </p>
                             <p className="text-xs text-muted-foreground">
-                              {group.screenshots.length} скриншота{group.expectedShots ? ` из ${group.expectedShots}` : ""}
+                              Загружено кадров: {group.screenshots.length}{evidenceRule ? ` · нужно ${evidenceRule.label}` : ""}
                             </p>
+                            {isGroupIncomplete && (
+                              <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                                {isCountIncomplete
+                                  ? "Не хватает кадров. Добавьте продолжение к этой активности и повторите проверку — группа будет собрана вместе."
+                                  : !analysisCoversPending
+                                    ? "Есть новые или неразобранные скриншоты. Повторите проверку, чтобы присоединить их к этой активности перед загрузкой."
+                                    : "Проверьте время на кадрах: для дежурства между каждым скриншотом должно быть не менее 10 минут."}
+                              </p>
+                            )}
                           </div>
                           <div className="flex items-center gap-2">
                             <Button
                               type="button"
                               size="sm"
                               onClick={() => void uploadScreenshotGroup(group)}
-                              disabled={isUploading || isUploadingAnalyzedGroups || Boolean(uploadingScreenshotGroupId) || !group.activityType || !group.activityTitle.trim()}
+                              disabled={isUploading || isUploadingAnalyzedGroups || Boolean(uploadingScreenshotGroupId) || !group.activityType || !group.activityTitle.trim() || isGroupIncomplete || !analysisMatchesPending}
                               className="flex-1 text-white sm:flex-none"
                               style={{ backgroundColor: getTieColor() }}
                             >
                               {uploadingScreenshotGroupId === group.id
                                 ? <><LoaderCircle data-icon="inline-start" className="animate-spin" />Загружаю…</>
-                                : "Загрузить эту лекцию"}
+                                : "Загрузить эту активность"}
                             </Button>
                             <Button
                               type="button"
@@ -4514,6 +4657,22 @@ export function ReportGenerationSection() {
                               placeholder="Введите название работы, например: Межфракционное мероприятие ОКБ-М и РЖД"
                             />
                             <p className="text-xs text-muted-foreground">Проверьте название, распознанное ИИ. Если оно не указано на скриншоте, впишите его вручную.</p>
+                            {group.activityType.toLowerCase().includes("открытое собеседование") && (
+                              <div className="flex flex-col gap-1">
+                                <Label htmlFor={`accepted-count-${group.id}`}>Сколько сотрудников принято (+10 000 ₽ за каждого)</Label>
+                                <Input
+                                  id={`accepted-count-${group.id}`}
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  value={acceptedCountByGroup[group.id] ?? 0}
+                                  onChange={(event) => setAcceptedCountByGroup((current) => ({ ...current, [group.id]: Math.max(0, Number.parseInt(event.target.value, 10) || 0) }))}
+                                />
+                              </div>
+                            )}
+                            {premiumEstimate.amount > 0 && (
+                              <p className="text-sm font-medium">{isGroupIncomplete ? "Потенциальная премия" : "Премия"}: {premiumEstimate.amount.toLocaleString("ru-RU")} ₽ · {premiumEstimate.label}</p>
+                            )}
                           </div>
                         </div>
                         {reviewFlags.length > 0 && (
@@ -4536,14 +4695,14 @@ export function ReportGenerationSection() {
                   <Button
                     type="button"
                     onClick={uploadAllScreenshotGroups}
-                    disabled={isUploading || isUploadingAnalyzedGroups || Boolean(uploadingScreenshotGroupId) || isAnalyzingScreenshots}
+                    disabled={isUploading || isUploadingAnalyzedGroups || Boolean(uploadingScreenshotGroupId) || isAnalyzingScreenshots || screenshotAnalysis.screenshots.length !== pendingFiles.filter((file) => file.type.startsWith("image/")).length || (screenshotAnalysis.unprocessedFiles?.length ?? 0) > 0 || screenshotAnalysis.groups.some((group) => !isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots))}
                     className="w-full text-white"
                     style={{ backgroundColor: getTieColor() }}
                   >
                     {isUploadingAnalyzedGroups ? "Загружаю группы…" : `Разложить и загрузить все группы (${screenshotAnalysis.groups.length})`}
                   </Button>
                 )}
-                <p className="text-xs text-muted-foreground">Выбирайте или исключайте каждую лекцию прямо в её карточке. Замечания не блокируют загрузку.</p>
+                <p className="text-xs text-muted-foreground">Выбирайте или исключайте каждую активность прямо в её карточке. Неполные группы и дежурства с интервалом менее 10 минут загрузить нельзя.</p>
               </section>
             )}
             {currentUploadTarget === "weekly" && pendingFiles.some((file) => file.type.startsWith("image/")) && !screenshotAnalysis ? (
