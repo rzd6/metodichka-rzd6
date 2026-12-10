@@ -548,7 +548,7 @@ export const reprimandCriteria: ReprimandCriteria[] = [
     position: "Машинист-инструктор/Зам.Нач.ЦдУД",
     requirements: [
       "Проведение 2-х мероприятий для сотрудников",
-      "Проведение 2-х лекций для сотрудник��в",
+      "Проведение 2-х лекций для сотрудник����в",
       "Проехать 2 автономных рейса на поезде",
       "Принятие 1-го экзамена для сотрудника",
     ],
@@ -721,7 +721,7 @@ export function getReprimandPointsRequired(position: Position): number | null {
 
 // Position hierarchy (1 = highest rank, 21 = lowest rank)
 export const positionHierarchy: Record<string, number> = {
-  "Тех. Администратор": 1,
+  "Тех. Администратор": 999,
   "ГСЗФ": 2,
   "ПГСЗФ": 3,
   "Главный следящий за РЖД": 4,

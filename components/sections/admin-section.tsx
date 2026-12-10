@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { getAllUsers, addUser, updateUser, deleteUser, isTechAdmin, userHasRole, getUserRoles, type User } from "@/data/users"
 import { useTheme } from "@/contexts/theme-context"
-import { ASSIGNABLE_ROLES, sortUsersByRole, POSITIONS_BY_ROLE, type UserRole } from "@/data/users"
+import { ASSIGNABLE_ROLES, getEffectiveUserRole, sortUsersByRole, POSITIONS_BY_ROLE, type UserRole } from "@/data/users"
 import { getLegacySecondaryRole, ROLE_RANK } from "@/data/roles"
 import {
   Trash2,
@@ -1219,7 +1219,7 @@ export function AdminSection() {
                       </div>
                     ) : (
                       <div className="flex items-center gap-2">
-                        {getUserAvatar(user.role, user.vkAvatar || user.avatar)}
+                        {getUserAvatar(getEffectiveUserRole(user), user.vkAvatar || user.avatar || user.customAvatar)}
 
                         <div className="flex-1 min-w-0 flex items-center gap-2">
                           <div className="flex-1 min-w-0">

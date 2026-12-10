@@ -26,7 +26,7 @@ import { useRouter } from "next/navigation"
 import type { JSX } from "react"
 import Image from "next/image"
 import type { UserRole } from "@/data/users"
-import { getAllUsers, getUserAvatar, getUserRoles } from "@/data/users"
+import { getAllUsers, getEffectiveUserRole, getUserAvatar, getUserRoles } from "@/data/users"
 import { ALL_ROLES, ROLE_RANK } from "@/data/roles"
 import {
   canAccessManagement,
@@ -675,13 +675,13 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
                     style={{ borderColor: getTieColor() }}
                   >
                     <Image
-                      src={proxyImageUrl(profileAvatar || getAvatarForRole(user.role) || "/placeholder.svg")}
+                      src={proxyImageUrl(profileAvatar || getAvatarForRole(getEffectiveUserRole(user)) || "/placeholder.svg")}
                       alt="Avatar"
                       width={48}
                       height={48}
                       className="w-full h-full object-cover object-center scale-110"
                       style={profileAvatar ? undefined : { filter: getAvatarFilter() }}
-                      onError={(e) => { (e.currentTarget as HTMLImageElement).src = getAvatarForRole(user.role) || "/placeholder.svg" }}
+                      onError={(e) => { (e.currentTarget as HTMLImageElement).src = getAvatarForRole(getEffectiveUserRole(user)) || "/placeholder.svg" }}
                     />
                   </div>
                   <div className="flex-1 min-w-0 flex items-center">
@@ -707,13 +707,13 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
                 style={{ borderColor: getTieColor() }}
               >
                 <Image
-                  src={proxyImageUrl(profileAvatar || getAvatarForRole(user.role) || "/placeholder.svg")}
+                  src={proxyImageUrl(profileAvatar || getAvatarForRole(getEffectiveUserRole(user)) || "/placeholder.svg")}
                   alt="Avatar"
                   width={48}
                   height={48}
                   className="w-full h-full object-cover object-center scale-110"
                   style={profileAvatar ? undefined : { filter: getAvatarFilter() }}
-                  onError={(e) => { (e.currentTarget as HTMLImageElement).src = getAvatarForRole(user.role) || "/placeholder.svg" }}
+                  onError={(e) => { (e.currentTarget as HTMLImageElement).src = getAvatarForRole(getEffectiveUserRole(user)) || "/placeholder.svg" }}
                 />
               </div>
             )}
