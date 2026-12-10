@@ -4,6 +4,7 @@ import {
   normalizeStoredRole,
   getAssignedRoles,
   getLegacySecondaryRole,
+  getEffectiveUserRole,
   hasAssignedRole,
   sortUsersByRole,
   DEFAULT_REPORT_TAGS,
@@ -11,7 +12,7 @@ import {
 } from "./roles"
 
 export type { UserRole, UserGender } from "./roles"
-export { sortUsersByRole, ALL_ROLES, ASSIGNABLE_ROLES, POSITIONS_BY_ROLE } from "./roles"
+export { sortUsersByRole, getEffectiveUserRole, ALL_ROLES, ASSIGNABLE_ROLES, POSITIONS_BY_ROLE } from "./roles"
 
 import {
   canAccessConfiguredSection,
@@ -174,7 +175,11 @@ export async function updateUser(
     }
     if (updates.roles) {
       const roles = [...new Set(updates.roles)]
-      const dominantRole = [...roles].sort((left, right) => getRankFromRole(right) - getRankFromRole(left))[0] ?? updates.role ?? "ЦдУД"
+      const dominantRole = getEffectiveUserRole({
+        role: updates.role ?? roles[0] ?? "ЦдУД",
+        roles,
+        secondaryRole: updates.secondaryRole,
+      })
       body.position = dominantRole
       body.rank = getRankFromRole(dominantRole)
       body.avatar = getAvatarFromRole(dominantRole)

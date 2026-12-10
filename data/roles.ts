@@ -69,6 +69,20 @@ export const ROLE_RANK: Record<UserRole, number> = {
   ПТО: 3,
 }
 
+export function getEffectiveUserRole(user: {
+  role: string
+  roles?: UserRole[]
+  secondaryRole?: string
+}): UserRole {
+  const assignedRoles = [...new Set([
+    ...getAssignedRoles(user.role as UserRole, user.secondaryRole),
+    ...(user.roles ?? []),
+  ])]
+  const nonTechnicalRoles = assignedRoles.filter((role) => role !== "Тех. Администратор")
+  const candidates = nonTechnicalRoles.length > 0 ? nonTechnicalRoles : assignedRoles
+  return candidates.sort((left, right) => ROLE_RANK[right] - ROLE_RANK[left])[0] ?? (user.role as UserRole)
+}
+
 export const DEFAULT_REPORT_TAGS: Record<UserRole, string> = {
   Администратор: "[N/A]",
   Руководство: "[N/A]",
@@ -113,7 +127,7 @@ export const POSITION_REPORT_TAGS: Record<string, string> = {
 // Position hierarchy rank (lower number = higher rank), imported lazily to avoid circular deps
 // Keys match positionHierarchy in positions.ts
 export const POSITION_RANK: Record<string, number> = {
-  "Тех. Администратор": 1,
+  "Тех. Администратор": 999,
   "ГСЗФ": 2,
   "ПГСЗФ": 3,
   "Главный следящий за РЖД": 4,
@@ -139,10 +153,15 @@ export const POSITION_RANK: Record<string, number> = {
   "Слесарь-электрик": 24,
 }
 
-export function sortUsersByRole<T extends { role: string; position?: string }>(users: T[]): T[] {
+export function sortUsersByRole<T extends {
+  role: string
+  position?: string
+  roles?: UserRole[]
+  secondaryRole?: string
+}>(users: T[]): T[] {
   return [...users].sort((a, b) => {
-    const rankA = ROLE_RANK[a.role as UserRole] ?? 0
-    const rankB = ROLE_RANK[b.role as UserRole] ?? 0
+    const rankA = ROLE_RANK[getEffectiveUserRole(a)] ?? 0
+    const rankB = ROLE_RANK[getEffectiveUserRole(b)] ?? 0
     if (rankB !== rankA) return rankB - rankA
     // При одинаковой роли — сортируем по должности
     const posA = POSITION_RANK[a.position ?? ""] ?? 999

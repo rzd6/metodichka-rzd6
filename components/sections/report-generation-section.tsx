@@ -1152,7 +1152,7 @@ export function ReportGenerationSection() {
           titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1)
         }
         const bestTitle = [...titleCounts.entries()].sort((left, right) => right[1] - left[1])[0]?.[0]
-        activityTitlesByGroup.set(groupId, bestTitle ?? groupItems[0]?.activityTitle ?? "Название лекции не найдено")
+        activityTitlesByGroup.set(groupId, bestTitle ?? "")
         mergedGroupSizes.set(groupId, groupItems.length)
         groupItems.forEach((item, index) => mergedShotNumbers.set(item.index, index + 1))
       }
@@ -4450,8 +4450,8 @@ export function ReportGenerationSection() {
                       <article key={group.id} className="rounded-lg border bg-background/70 p-3">
                         <div className="flex flex-col gap-3">
                           <div>
-                            <p className="text-sm font-medium">
-                              {groupIndex + 1}. {group.activityType} — {group.activityTitle}
+                            <p className="break-words text-sm font-medium">
+                              {groupIndex + 1}. {group.activityType} — {group.activityTitle || "Название не распознано — впишите вручную"}
                             </p>
                             <p className="text-xs text-muted-foreground">
                               {group.screenshots.length} скриншота{group.expectedShots ? ` из ${group.expectedShots}` : ""}
@@ -4491,26 +4491,29 @@ export function ReportGenerationSection() {
                             </Button>
                           </div>
                         </div>
-                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                          <div className="space-y-2">
+                        <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
+                          <div className="min-w-0 space-y-2">
                             <Label htmlFor={`activity-type-${group.id}`}>Тип активности</Label>
                             <Select value={group.activityType} onValueChange={(value) => updateScreenshotGroup(group.id, { activityType: value })}>
-                              <SelectTrigger id={`activity-type-${group.id}`}>
-                                <SelectValue placeholder="Выберите тип активности" />
+                              <SelectTrigger id={`activity-type-${group.id}`} className="w-full min-w-0 overflow-hidden">
+                                <SelectValue className="min-w-0 flex-1 truncate" placeholder="Выберите тип активности" />
                               </SelectTrigger>
-                              <SelectContent>
-                                {ACTIVITY_TYPES.map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}
+                              <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-2rem)]">
+                                {ACTIVITY_TYPES.map((type) => <SelectItem key={type} value={type}><span className="block max-w-full whitespace-normal break-words">{type}</span></SelectItem>)}
                               </SelectContent>
                             </Select>
                           </div>
-                          <div className="space-y-2">
-                            <Label htmlFor={`activity-title-${group.id}`}>Название работы</Label>
-                            <Input
+                          <div className="min-w-0 space-y-2">
+                            <Label htmlFor={`activity-title-${group.id}`}>Название работы *</Label>
+                            <Textarea
                               id={`activity-title-${group.id}`}
+                              rows={2}
+                              className="min-h-20 resize-y"
                               value={group.activityTitle}
                               onChange={(event) => updateScreenshotGroup(group.id, { activityTitle: event.target.value })}
-                              placeholder="Например: №542, Проверка локомотивов"
+                              placeholder="Введите название работы, например: Межфракционное мероприятие ОКБ-М и РЖД"
                             />
+                            <p className="text-xs text-muted-foreground">Проверьте название, распознанное ИИ. Если оно не указано на скриншоте, впишите его вручную.</p>
                           </div>
                         </div>
                         {reviewFlags.length > 0 && (
@@ -4600,18 +4603,16 @@ export function ReportGenerationSection() {
               </div>
             ) : (
               <>
-                <div className="space-y-2">
+                <div className="min-w-0 space-y-2">
                   <Label className={theme.mode === "dark" ? "text-white" : "text-gray-900"}>Тип активности *</Label>
                   <Select value={activityType} onValueChange={setActivityType}>
                     <SelectTrigger
-                      className={
-                        theme.mode === "dark" ? "bg-white/5 border-white/10 text-white" : "bg-white border-gray-300"
-                      }
+                      className={`w-full min-w-0 overflow-hidden ${theme.mode === "dark" ? "bg-white/5 border-white/10 text-white" : "bg-white border-gray-300"}`}
                     >
-                      <SelectValue placeholder="Выберите тип активности" />
+                      <SelectValue className="min-w-0 flex-1 truncate" placeholder="Выберите тип активности" />
                     </SelectTrigger>
                     <SelectContent
-                      className={theme.mode === "dark" ? "bg-[#0f1419] border-white/10" : "bg-white border-gray-200"}
+                      className={`max-w-[calc(100vw-2rem)] ${theme.mode === "dark" ? "bg-[#0f1419] border-white/10" : "bg-white border-gray-200"}`}
                     >
                       {ACTIVITY_TYPES.map((type) => (
                         <SelectItem
@@ -4623,24 +4624,23 @@ export function ReportGenerationSection() {
                               : "text-gray-900 hover:bg-gray-100"
                           }
                         >
-                          {type}
+                          <span className="block max-w-[min(72vw,28rem)] whitespace-normal break-words">{type}</span>
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-2">
-                  <Label className={theme.mode === "dark" ? "text-white" : "text-gray-900"}>Название работы *</Label>
-                  <Input
+                <div className="min-w-0 space-y-2">
+                  <Label htmlFor="activity-title-input" className={theme.mode === "dark" ? "text-white" : "text-gray-900"}>Название работы *</Label>
+                  <Textarea
+                    id="activity-title-input"
+                    rows={2}
+                    className={`min-h-20 resize-y ${theme.mode === "dark" ? "bg-white/5 border-white/10 text-white placeholder:text-white/40" : "bg-white border-gray-300"}`}
                     value={entryTitle}
                     onChange={(e) => setEntryTitle(e.target.value)}
-                    placeholder="Например: №542, Проверка локомотивов"
-                    className={
-                      theme.mode === "dark"
-                        ? "bg-white/5 border-white/10 text-white placeholder:text-white/40"
-                        : "bg-white border-gray-300"
-                    }
+                    placeholder="Введите название работы, например: Межфракционное мероприятие ОКБ-М и РЖД"
                   />
+                  <p className="text-xs text-muted-foreground">Укажите понятное название выполненной работы.</p>
                 </div>
               </>
             )}
