@@ -48,7 +48,6 @@ import {
   getBuiltinOverrides,
   type BuiltinSectionOverride,
 } from "@/data/custom-sections"
-import { getIconComponent } from "@/components/section-editor/section-editor-header"
 import { SECTION_ICONS } from "@/data/section-icons"
 
 interface LocalUser {
@@ -724,7 +723,6 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
               const ov = builtinOverrides[section.id]
               const displayLabel = ov?.title ?? section.label
               const isActive = activeSection === section.id
-              const CustomIconComp = ov?.icon ? getIconComponent(ov.icon) : null
               const SectionIcon = SECTION_ICONS[section.id]
               return (
                 <Button
@@ -742,9 +740,7 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
                   title={isCollapsed ? displayLabel : undefined}
                 >
                   <span className="flex items-center justify-center w-5 h-5 flex-shrink-0">
-                    {CustomIconComp ? (
-                      <CustomIconComp className="w-5 h-5" style={{ color: getIconColor(isActive) }} />
-                    ) : SectionIcon ? (
+                    {SectionIcon ? (
                       <SectionIcon className="w-5 h-5" style={{ color: getIconColor(isActive) }} aria-hidden="true" />
                     ) : (
                       sectionIcons[section.id]?.(isActive)

@@ -248,7 +248,7 @@ export function SectionsManagementTab({ currentUser }: Props) {
       <div className={`rounded-xl border ${border} p-3 flex gap-2`} style={{ backgroundColor: tieColor + "0d" }}>
         <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" style={{ color: tieColor }} />
         <p className={`text-xs leading-relaxed ${textMuted}`}>
-          Новые разделы по умолчанию <strong style={{ color: tieColor }}>скрыты</strong> и видны только тех. администраторам. Сделайте раздел видимым через иконку гла��а или в настройках доступа раздела.
+          Новые разделы по умолчанию <strong style={{ color: tieColor }}>скрыты</strong> и видны только тех. администраторам. Сделайте раздел видимым через иконку глаза или в настройках доступа раздела.
         </p>
       </div>
 

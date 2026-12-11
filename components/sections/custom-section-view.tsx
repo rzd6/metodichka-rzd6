@@ -7,6 +7,7 @@ import { Check, Copy, ChevronDown, ChevronUp, ExternalLink } from "lucide-react"
 import type { CustomSection, ContentBlock } from "@/data/custom-sections"
 import type { UserRole } from "@/data/users"
 import { proxyImageUrl } from "@/lib/image-proxy"
+import { getIconComponent } from "@/components/section-editor/section-editor-header"
 
 interface Props {
   section: CustomSection
@@ -17,10 +18,12 @@ export function CustomSectionView({ section, userRole }: Props) {
   const { theme } = useTheme()
   const tieColor = getThemeColor(theme.colorTheme)
   const isDark = theme.mode === "dark"
+  const SectionIcon = getIconComponent(section.icon)
 
   return (
     <div className="space-y-4">
-      <div className="pb-3 border-b" style={{ borderColor: tieColor + "40" }}>
+      <div className="flex items-center gap-3 pb-3 border-b" style={{ borderColor: tieColor + "40" }}>
+        <SectionIcon className="h-7 w-7 shrink-0" style={{ color: tieColor }} aria-hidden="true" />
         <h2 className="text-3xl font-bold" style={{ color: tieColor }}>{section.title}</h2>
       </div>
       <div className="space-y-4">
