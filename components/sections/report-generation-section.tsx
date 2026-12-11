@@ -3465,7 +3465,7 @@ export function ReportGenerationSection() {
 
                 <div className="space-y-2">
                   <p className="text-lg font-medium">
-                    {isDragging ? "Отпустите файлы для загрузки" : "Перетащ��те скриншоты сюда"}
+                    {isDragging ? "Отпустите файлы для загрузки" : "Перетащите скриншоты сюда"}
                   </p>
                   <p className="text-sm text-muted-foreground">или</p>
                   <Button

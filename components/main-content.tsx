@@ -13,6 +13,7 @@ import { proxyImageUrl } from "@/lib/image-proxy"
 import { getArticles } from "@/lib/supabase-rzd"
 import { getReadNotificationIds } from "@/lib/notification-reads"
 import { OnboardingTour } from "@/components/onboarding-tour"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 
 interface LocalUser {
   id: string
@@ -331,27 +332,24 @@ function MainContentInner() {
           const match = user.medicalCard?.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/)
           const expiry = match ? new Date(Number(match[3].length === 2 ? `20${match[3]}` : match[3]), Number(match[2]) - 1, Number(match[1])) : null
           const medicalExpired = Boolean(expiry && expiry.getTime() <= Date.now())
-          if (!medicalExpired && !user.isDefaultPassword) return null
+          if (!medicalExpired) return null
           return (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="account-warning-title">
-              <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#11161c] p-6 text-white shadow-2xl">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h2 id="account-warning-title" className="text-xl font-semibold">Требуется внимание</h2>
-                    <p className="mt-1 text-sm text-white/65">Проверьте данные аккаунта перед продолжением работы.</p>
-                  </div>
-                  <button type="button" onClick={() => setShowAccountWarnings(false)} className="rounded-lg p-2 text-white/60 hover:bg-white/10 hover:text-white" aria-label="Закрыть">×</button>
+            <Dialog open={showAccountWarnings} onOpenChange={setShowAccountWarnings}>
+              <DialogContent className="border-white/15 bg-[#11161c] text-white sm:max-w-md" showCloseButton={false}>
+                <DialogHeader>
+                  <DialogTitle>Требуется внимание</DialogTitle>
+                  <DialogDescription className="text-white/65">Проверьте данные аккаунта перед продолжением работы.</DialogDescription>
+                </DialogHeader>
+                <div className="rounded-xl border border-red-400/35 bg-red-500/10 p-4 text-sm text-red-200">
+                  Медицинская карта закончилась ({user.medicalCard}). Требуется её обновить.
                 </div>
-                <div className="mt-5 space-y-3 text-sm">
-                  {medicalExpired && <div className="rounded-xl border border-red-400/35 bg-red-500/10 p-4 text-red-200">Медицинская карта закончилась ({user.medicalCard}). Требуется её обновить.</div>}
-                  {user.isDefaultPassword && <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 text-amber-100">Используется стандартный пароль. Его необходимо сменить в настройках аккаунта.</div>}
-                </div>
-                <div className="mt-6 flex justify-end gap-3">
-                  <button type="button" onClick={() => setShowAccountWarnings(false)} className="rounded-xl border border-white/15 px-4 py-2 text-sm hover:bg-white/10">Закрыть</button>
-                  {user.isDefaultPassword && <button type="button" onClick={() => { setShowAccountWarnings(false); window.dispatchEvent(new CustomEvent("openSettings", { detail: { tab: "account" } })) }} className="rounded-xl px-4 py-2 text-sm font-semibold text-black" style={{ backgroundColor: getTieColor() }}>Открыть настройки</button>}
-                </div>
-              </div>
-            </div>
+                <DialogFooter>
+                  <button type="button" onClick={() => setShowAccountWarnings(false)} className="min-h-11 rounded-xl border border-white/20 px-5 py-2.5 text-sm font-medium hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+                    Закрыть
+                  </button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
           )
         })()}
         {/* Временное отключение обучения: код тура сохранён для последующей доработки.

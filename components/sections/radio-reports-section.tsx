@@ -603,7 +603,7 @@ export function RadioReportsSection({ userRole, secondaryRole, assignedRoles = [
       >
         <CardHeader className="border-b pb-4" style={{ borderColor: getTieColor() }}>
           <h3 className="text-xl font-bold" style={{ color: getTieColor() }}>
-            Тэги раци�� по рангам
+            Тэги рации по рангам
           </h3>
           <p className={`text-sm ${theme.mode === "dark" ? "text-white/60" : "text-gray-500"}`}>
             Используйте эти тэги вместо [ТЭГ] в докладах
