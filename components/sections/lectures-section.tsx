@@ -174,7 +174,7 @@ export function LecturesSection() {
       </div>
 
       <Accordion type="single" collapsible className="space-y-4">
-        {lectures.map((lecture: any) => (
+        {lectures.map((lecture: any, index: number) => (
           <AccordionItem
             key={lecture.id}
             value={lecture.id}
@@ -184,7 +184,7 @@ export function LecturesSection() {
               <div className="flex items-center gap-3">
                 <BookOpenText className="w-5 h-5" style={{ color: getTieColor() }} />
                 <span className={`font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
-                  {lecture.number}. {lecture.title}
+                  {index + 1}. {lecture.title}
                 </span>
               </div>
             </AccordionTrigger>

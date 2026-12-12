@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import { CardContent } from "@/components/ui/card"
 import { CardHeader } from "@/components/ui/card"
 import { Card } from "@/components/ui/card"
@@ -45,6 +46,8 @@ import {
 } from "@/data/users"
 import { getThemeColor } from "@/lib/theme-utils"
 import { SECTION_ICONS } from "@/data/section-icons"
+import { getBuiltinOverrides, type BuiltinSectionOverride } from "@/data/custom-sections"
+import { getIconComponent } from "@/components/section-editor/section-editor-header"
 
 interface ContentsSectionProps {
   onSectionChange: (section: string) => void
@@ -54,6 +57,14 @@ interface ContentsSectionProps {
 
 export function ContentsSection({ onSectionChange, userRole, secondaryRole }: ContentsSectionProps) {
   const { theme } = useTheme()
+  const [builtinOverrides, setBuiltinOverrides] = useState<Record<string, BuiltinSectionOverride>>({})
+
+  useEffect(() => {
+    const loadOverrides = () => getBuiltinOverrides().then(setBuiltinOverrides)
+    void loadOverrides()
+    window.addEventListener("builtinOverridesUpdated", loadOverrides)
+    return () => window.removeEventListener("builtinOverridesUpdated", loadOverrides)
+  }, [])
 
   const getTieColor = () => getThemeColor(theme.colorTheme)
 
@@ -347,7 +358,9 @@ export function ContentsSection({ onSectionChange, userRole, secondaryRole }: Co
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {sections.map((section) => {
-          const Icon = SECTION_ICONS[section.id] ?? Info
+          const override = builtinOverrides[section.id]
+          const Icon = override?.icon ? getIconComponent(override.icon) : SECTION_ICONS[section.id] ?? Info
+          const displayTitle = override?.title ?? section.title
           return (
             <button
               key={section.id}
@@ -370,7 +383,7 @@ export function ContentsSection({ onSectionChange, userRole, secondaryRole }: Co
                 </div>
                 <div>
                   <h3 className={`text-lg font-bold mb-2 ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
-                    {section.title}
+                    {displayTitle}
                   </h3>
                   <p className={`text-sm leading-relaxed ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                     {section.description}

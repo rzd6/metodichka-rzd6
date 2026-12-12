@@ -4,7 +4,7 @@ import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
-  Edit, RotateCcw, Save, X, ChevronDown, Plus, Trash2, GripVertical, ChevronRight,
+  Edit, RotateCcw, Save, X, ChevronDown, ChevronUp, Plus, Trash2, GripVertical, ChevronRight,
 } from "lucide-react"
 import { useTheme } from "@/contexts/theme-context"
 import { getThemeColor } from "@/lib/theme-utils"
@@ -18,6 +18,7 @@ import {
 } from "@/data/custom-sections"
 import { contentData } from "@/data/content"
 import { getIconComponent, ICON_OPTIONS } from "@/components/section-editor/section-editor-header"
+import { SECTION_ICONS } from "@/data/section-icons"
 import type { UserRole } from "@/data/roles"
 
 const BUILTIN_SECTIONS: { id: string; defaultTitle: string; hasContent?: boolean }[] = [
@@ -110,6 +111,7 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
   const [editedLecturesAdd, setEditedLecturesAdd] = useState<any[]>([])
   const [editedBriefing, setEditedBriefing] = useState<any[]>([])
   const [expandedLecture, setExpandedLecture] = useState<string | null>(null)
+  const [draggedLineIndex, setDraggedLineIndex] = useState<number | null>(null)
 
   const [activeTab, setActiveTab] = useState<TabType>("appearance")
 
@@ -197,9 +199,12 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
   const getCurrentList = () =>
     contentEditTab === "main" ? editedLectures : contentEditTab === "additional" ? editedLecturesAdd : editedBriefing
   const setCurrentList = (list: any[]) => {
-    if (contentEditTab === "main") setEditedLectures(list)
-    else if (contentEditTab === "additional") setEditedLecturesAdd(list)
-    else setEditedBriefing(list)
+    const orderedList = contentEditingId === "lectures"
+      ? list.map((item, index) => ({ ...item, number: index + 1 }))
+      : list
+    if (contentEditTab === "main") setEditedLectures(orderedList)
+    else if (contentEditTab === "additional") setEditedLecturesAdd(orderedList)
+    else setEditedBriefing(orderedList)
   }
 
   const handleContentSave = async () => {
@@ -209,7 +214,9 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
     const contentOverride: any = {}
     const serialize = (items: any[]) => contentEditingId === "exams"
       ? items.map(({ content, ...item }) => ({ ...item, questions: content ?? [] }))
-      : items
+      : contentEditingId === "lectures"
+        ? items.map((item, index) => ({ ...item, number: index + 1 }))
+        : items
     if (staticContent?.main !== undefined) contentOverride.main = serialize(editedLectures)
     if (staticContent?.additional !== undefined) contentOverride.additional = serialize(editedLecturesAdd)
     if (staticContent?.briefing !== undefined) contentOverride.briefing = serialize(editedBriefing)
@@ -243,6 +250,16 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
     const list = [...getCurrentList()]
     list[lectureIdx] = { ...list[lectureIdx], content: list[lectureIdx].content.filter((_: any, i: number) => i !== lineIdx) }
     setCurrentList(list)
+  }
+  const moveLine = (lectureIdx: number, fromIndex: number, toIndex: number) => {
+    const list = [...getCurrentList()]
+    const lines = [...(list[lectureIdx].content ?? [])]
+    if (toIndex < 0 || toIndex >= lines.length || fromIndex === toIndex) return
+    const [line] = lines.splice(fromIndex, 1)
+    lines.splice(toIndex, 0, line)
+    list[lectureIdx] = { ...list[lectureIdx], content: lines }
+    setCurrentList(list)
+    setDraggedLineIndex(null)
   }
   const updateLectureTitle = (lectureIdx: number, val: string) => {
     const list = [...getCurrentList()]
@@ -355,7 +372,7 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
                 >
                   <ChevronRight className="w-3.5 h-3.5 flex-shrink-0 transition-transform" style={{ color: tieColor, transform: isOpen ? "rotate(90deg)" : "rotate(0deg)" }} />
                   <span className={`text-xs font-semibold flex-1 truncate ${isDark ? "text-white" : "text-black"}`}>
-                    {lecture.title || "Без названия"}
+                    {contentEditingId === "lectures" ? `${lectureIdx + 1}. ` : ""}{lecture.title || "Без названия"}
                     <span className={`ml-2 font-normal ${textMuted}`}>({lecture.content?.length ?? 0} строк)</span>
                   </span>
                   <button
@@ -386,8 +403,48 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
                       <p className={`text-[10px] font-semibold uppercase tracking-wide mb-1.5 ${textMuted}`}>Строки ({lecture.content?.length ?? 0})</p>
                       <div className="space-y-1.5">
                         {(lecture.content ?? []).map((line: string, lineIdx: number) => (
-                          <div key={lineIdx} className="flex items-start gap-1.5">
-                            <GripVertical className={`w-3.5 h-3.5 mt-2.5 flex-shrink-0 ${textMuted}`} />
+                          <div
+                            key={`${lecture.id}-${lineIdx}`}
+                            className={`flex items-start gap-1.5 rounded-lg transition-colors ${draggedLineIndex === lineIdx ? "opacity-50" : ""}`}
+                            onDragOver={(event) => event.preventDefault()}
+                            onDrop={(event) => {
+                              event.preventDefault()
+                              if (draggedLineIndex !== null) moveLine(lectureIdx, draggedLineIndex, lineIdx)
+                            }}
+                          >
+                            <button
+                              type="button"
+                              draggable
+                              aria-label={`Перетащить строку ${lineIdx + 1}`}
+                              title="Перетащите строку выше или ниже"
+                              onDragStart={(event) => {
+                                event.dataTransfer.effectAllowed = "move"
+                                event.dataTransfer.setData("text/plain", String(lineIdx))
+                                setDraggedLineIndex(lineIdx)
+                              }}
+                              onDragEnd={() => setDraggedLineIndex(null)}
+                              className={`mt-1.5 cursor-grab touch-none rounded p-1 active:cursor-grabbing ${hoverBg}`}
+                            >
+                              <GripVertical className={`w-3.5 h-3.5 ${textMuted}`} />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Переместить строку ${lineIdx + 1} выше`}
+                              disabled={lineIdx === 0}
+                              onClick={() => moveLine(lectureIdx, lineIdx, lineIdx - 1)}
+                              className={`mt-1.5 rounded p-1 disabled:opacity-25 ${hoverBg}`}
+                            >
+                              <ChevronUp className={`w-3.5 h-3.5 ${textMuted}`} />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Переместить строку ${lineIdx + 1} ниже`}
+                              disabled={lineIdx === lecture.content.length - 1}
+                              onClick={() => moveLine(lectureIdx, lineIdx, lineIdx + 1)}
+                              className={`mt-1.5 rounded p-1 disabled:opacity-25 ${hoverBg}`}
+                            >
+                              <ChevronDown className={`w-3.5 h-3.5 ${textMuted}`} />
+                            </button>
                             <input
                               className={`${inputCls} flex-1 font-mono text-xs`}
                               value={line}
@@ -505,7 +562,7 @@ export function BuiltinSectionsTab({ currentUser }: Props) {
               const isEditing = editingId === section.id
 
               if (isEditing) {
-                const CurrentEditIcon = editIcon ? getIconComponent(editIcon) : null
+                const CurrentEditIcon = editIcon ? getIconComponent(editIcon) : SECTION_ICONS[section.id] ?? null
                 return (
                   <div key={section.id} className={`rounded-2xl border ${border} ${cardBg} p-3 space-y-3`}>
                     <div className="flex items-center gap-2">
