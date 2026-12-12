@@ -60,19 +60,6 @@ function MainContentInner() {
     return () => window.removeEventListener("customBgUpdated", loadCustomBg)
   }, [])
 
-  // Sync users from Google Sheet on page load, then refresh the profile before showing account warnings.
-  useEffect(() => {
-    const auth = localStorage.getItem("currentUser")
-    if (!auth) return
-    fetch("/api/sync-from-sheets", { cache: "no-store" })
-      .then(async () => {
-        await refreshCurrentUserRef.current?.()
-      })
-      .catch(() => {})
-      .finally(() => setShowAccountWarnings(true))
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
   // Poll global tech mode from Supabase every 10 seconds
   useEffect(() => {
     const fetchTechMode = async () => {
@@ -207,6 +194,18 @@ function MainContentInner() {
     }
 
     void refreshFromDb(userData)
+
+    void (async () => {
+      try {
+        const response = await fetch("/api/sync-from-sheets", { cache: "no-store" })
+        if (response.ok) await refreshCurrentUserRef.current?.()
+        else await refreshFromDb(userData)
+      } catch {
+        await refreshFromDb(userData)
+      } finally {
+        setShowAccountWarnings(true)
+      }
+    })()
 
     // Read persisted states before loading articles so automatic opening follows Neon data.
     const checkUnreadNotifications = async () => {

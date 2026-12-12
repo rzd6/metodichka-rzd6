@@ -5,6 +5,7 @@ import { useTheme } from "@/contexts/theme-context"
 import { getThemeColor } from "@/lib/theme-utils"
 import { SectionEditorCanvas } from "./section-editor-canvas"
 import { SectionEditorHeader } from "./section-editor-header"
+import { CustomSectionView } from "@/components/sections/custom-section-view"
 import type { CustomSection } from "@/data/custom-sections"
 
 interface Actor {
@@ -91,13 +92,32 @@ export function SectionEditorPage({
         </div>
       )}
 
-      <div className="pt-4 pb-8">
-        <SectionEditorCanvas
-          blocks={draft.content}
-          onChange={(content) => setDraft((d) => ({ ...d, content }))}
-          tieColor={tieColor}
-          isDark={isDark}
-        />
+      <div className="grid items-start gap-5 px-4 pt-4 pb-8 lg:grid-cols-2">
+        <section aria-label="Редактирование блоков раздела" className="min-w-0">
+          <div className={`mb-3 flex items-center justify-between rounded-xl border px-4 py-3 ${isDark ? "border-white/10 bg-white/[0.03]" : "border-black/10 bg-black/[0.02]"}`}>
+            <div>
+              <h2 className="text-sm font-semibold">Редактор блоков</h2>
+              <p className={`mt-1 text-xs ${isDark ? "text-white/50" : "text-black/45"}`}>Добавляйте и переставляйте элементы</p>
+            </div>
+            <span className="rounded-full px-2.5 py-1 text-xs font-medium" style={{ backgroundColor: `${tieColor}20`, color: tieColor }}>{draft.content.length} блоков</span>
+          </div>
+          <SectionEditorCanvas
+            blocks={draft.content}
+            onChange={(content) => setDraft((d) => ({ ...d, content }))}
+            tieColor={tieColor}
+            isDark={isDark}
+          />
+        </section>
+        <aside aria-label="Предпросмотр раздела" className={`min-w-0 rounded-2xl border p-4 lg:sticky lg:top-24 ${isDark ? "border-white/10 bg-white/[0.025]" : "border-black/10 bg-white/65"}`}>
+          <div className={`mb-4 flex items-center justify-between border-b pb-3 ${isDark ? "border-white/10" : "border-black/10"}`}>
+            <div>
+              <h2 className="text-sm font-semibold">Предпросмотр</h2>
+              <p className={`mt-1 text-xs ${isDark ? "text-white/50" : "text-black/45"}`}>Так раздел увидят пользователи</p>
+            </div>
+            <span aria-hidden="true" className="size-2 rounded-full" style={{ backgroundColor: tieColor }} />
+          </div>
+          <CustomSectionView section={draft} />
+        </aside>
       </div>
     </div>
   )
