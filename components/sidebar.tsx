@@ -49,6 +49,7 @@ import {
   type BuiltinSectionOverride,
 } from "@/data/custom-sections"
 import { SECTION_ICONS } from "@/data/section-icons"
+import { getIconComponent } from "@/components/section-editor/section-editor-header"
 
 interface LocalUser {
   id: string
@@ -723,7 +724,7 @@ export function Sidebar({ activeSection, onSectionChange, isCollapsed, setIsColl
               const ov = builtinOverrides[section.id]
               const displayLabel = ov?.title ?? section.label
               const isActive = activeSection === section.id
-              const SectionIcon = SECTION_ICONS[section.id]
+              const SectionIcon = ov?.icon ? getIconComponent(ov.icon) : SECTION_ICONS[section.id]
               return (
                 <Button
                   key={section.id}

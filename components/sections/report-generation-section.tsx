@@ -2587,6 +2587,38 @@ export function ReportGenerationSection() {
 
   const getPremiumEstimateForGroup = (group: ScreenshotAnalysisGroup, groupIndex: number) => {
     const base = getPremiumPerActivity(group.activityType, group.activityTitle)
+    const activityName = `${group.activityType} ${group.activityTitle}`.toLowerCase()
+    const criterionKey = activityName.includes("лекц")
+      ? "лекц"
+      : activityName.includes("трениров")
+        ? "трениров"
+        : activityName.includes("rp-мероприятие")
+          ? "rp-мероприятие"
+          : null
+    if (criterionKey && currentUploadTarget === "weekly") {
+      const matchingRequirement = getRequirementsForCurrentReport()?.find((requirement) =>
+        getActivityTypesFromRequirement(requirement).some((type) => type.toLowerCase().includes(criterionKey)),
+      )
+      if (!matchingRequirement) return { ...base, amount: 0 }
+
+      const requiredCount = extractNumberFromRequirement(matchingRequirement)
+      const matchesRequirement = (activityType: string) => {
+        const normalized = activityType.toLowerCase()
+        if (criterionKey === "лекц") {
+          const isObjectLecture = normalized.includes("объект") && normalized.includes("железн")
+          return normalized.includes("лекц") && (matchingRequirement.toLowerCase().includes("объект")
+            ? isObjectLecture
+            : !isObjectLecture)
+        }
+        return normalized.includes(criterionKey)
+      }
+      const completedBeforeGroup = reportData.workEntries.filter((entry) => matchesRequirement(entry.activityType)).length
+        + (screenshotAnalysis?.groups.slice(0, groupIndex).filter((item) =>
+          matchesRequirement(item.activityType) && isEvidenceCountValid(item.activityType, item.activityTitle, item.screenshots),
+        ).length ?? 0)
+      if (completedBeforeGroup < requiredCount) return { ...base, amount: 0 }
+    }
+
     const isLimitedActivity = /лимит/.test(base.label)
     const alreadyDone = isLimitedActivity
       ? reportData.workEntries.filter((entry) => getPremiumPerActivity(entry.activityType, entry.title).label === base.label).length
