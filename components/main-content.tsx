@@ -60,17 +60,16 @@ function MainContentInner() {
     return () => window.removeEventListener("customBgUpdated", loadCustomBg)
   }, [])
 
-  // Sync users from Google Sheet on page load (once per mount)
-  // After sync completes, run a full DB refresh so isDefaultPassword / position propagate
+  // Sync users from Google Sheet on page load, then refresh the profile before showing account warnings.
   useEffect(() => {
-  const auth = localStorage.getItem("currentUser")
-  if (auth) setShowAccountWarnings(true)
+    const auth = localStorage.getItem("currentUser")
     if (!auth) return
-    fetch("/api/sync-from-sheets")
-      .then(() => {
-        if (refreshCurrentUserRef.current) refreshCurrentUserRef.current()
+    fetch("/api/sync-from-sheets", { cache: "no-store" })
+      .then(async () => {
+        await refreshCurrentUserRef.current?.()
       })
       .catch(() => {})
+      .finally(() => setShowAccountWarnings(true))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -116,7 +115,7 @@ function MainContentInner() {
 
   // Keeps a stable reference to the latest refreshFromDb so handleSectionChange
   // can call it without capturing a stale closure.
-  const refreshCurrentUserRef = useRef<(() => void) | null>(null)
+  const refreshCurrentUserRef = useRef<(() => Promise<void>) | null>(null)
 
   const handleSectionChange = useCallback((section: string) => {
     setActiveSection(section)
@@ -199,16 +198,15 @@ function MainContentInner() {
     }
 
     // Expose a no-arg version so handleSectionChange can trigger it
-    refreshCurrentUserRef.current = () => {
+    refreshCurrentUserRef.current = async () => {
       const latest = localStorage.getItem("currentUser")
-      if (latest) {
-        try {
-          refreshFromDb(JSON.parse(latest))
-        } catch { }
-      }
+      if (!latest) return
+      try {
+        await refreshFromDb(JSON.parse(latest))
+      } catch { }
     }
 
-    refreshFromDb(userData)
+    void refreshFromDb(userData)
 
     // Read persisted states before loading articles so automatic opening follows Neon data.
     const checkUnreadNotifications = async () => {
@@ -329,9 +327,17 @@ function MainContentInner() {
           </div>
         </main>
         {showAccountWarnings && user && (() => {
-          const match = user.medicalCard?.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/)
-          const expiry = match ? new Date(Number(match[3].length === 2 ? `20${match[3]}` : match[3]), Number(match[2]) - 1, Number(match[1])) : null
-          const medicalExpired = Boolean(expiry && expiry.getTime() <= Date.now())
+          const rawMedicalCard = user.medicalCard?.trim() ?? ""
+          const isoMatch = rawMedicalCard.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
+          const localMatch = rawMedicalCard.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/)
+          const year = isoMatch ? Number(isoMatch[1]) : localMatch ? Number(localMatch[3].length === 2 ? `20${localMatch[3]}` : localMatch[3]) : 0
+          const month = Number(isoMatch?.[2] ?? localMatch?.[2] ?? 0)
+          const day = Number(isoMatch?.[3] ?? localMatch?.[1] ?? 0)
+          const expiryDate = year && month >= 1 && month <= 12 && day >= 1 && day <= 31
+            ? new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10)
+            : null
+          const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+          const medicalExpired = Boolean(expiryDate && expiryDate < today)
           if (!medicalExpired) return null
           return (
             <Dialog open={showAccountWarnings} onOpenChange={setShowAccountWarnings}>

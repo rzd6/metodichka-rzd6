@@ -79,15 +79,18 @@ export function SectionEditorPage({
         />
       </div>
 
-      {/* Save error banner */}
+      <div className={`mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm ${isDark ? "border-white/10 bg-white/[0.03] text-white/65" : "border-black/10 bg-black/[0.02] text-black/60"}`}>
+        <span className="font-medium">Структура раздела</span>
+        <span aria-live="polite">Блоков: {draft.content.length}</span>
+      </div>
+
       {saveError && (
-        <div className="mx-4 mt-3 px-4 py-2.5 rounded-xl border border-red-500/40 text-xs text-red-400 flex items-center gap-2" style={{ backgroundColor: "rgba(239,68,68,0.08)" }}>
+        <div role="alert" className="mx-4 mt-3 flex items-center gap-2 rounded-xl border border-red-500/40 px-4 py-2.5 text-xs text-red-400" style={{ backgroundColor: "rgba(239,68,68,0.08)" }}>
           <span className="flex-1">{saveError}</span>
-          <button onClick={() => setSaveError(null)} className="text-red-400 hover:text-red-300">✕</button>
+          <button type="button" aria-label="Скрыть сообщение об ошибке" onClick={() => setSaveError(null)} className="text-red-400 hover:text-red-300">Закрыть</button>
         </div>
       )}
 
-      {/* Canvas */}
       <div className="pt-4 pb-8">
         <SectionEditorCanvas
           blocks={draft.content}

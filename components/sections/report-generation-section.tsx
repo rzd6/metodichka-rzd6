@@ -803,7 +803,7 @@ export function ReportGenerationSection() {
 
   const MAX_FILE_SIZE = 15 * 1024 * 1024
   const MAX_BATCH_SIZE = 3.5 * 1024 * 1024 // Leave room for multipart/form-data overhead on hosted runtimes
-  const MAX_ANALYSIS_BATCH_FILES = 2
+  const MAX_ANALYSIS_BATCH_FILES = 3
 
   // Helper function to load data from localStorage for specific report types
   const loadReportData = (key: string, setter: React.Dispatch<React.SetStateAction<any>>, preservePosition = false) => {
@@ -1572,15 +1572,7 @@ export function ReportGenerationSection() {
 
 
         switch (target) {
-          case "weekly":
-            setReportData((prev) => {
-              const updated = {
-                ...prev,
-                workEntries: [...prev.workEntries, newEntry],
-              }
-              return updated
-            })
-
+          case "weekly": {
             const globalEntry: GlobalWorkEntry = {
               ...newEntry,
               userNickname: currentUser?.nickname || nickname || "Unknown",
@@ -1596,8 +1588,10 @@ export function ReportGenerationSection() {
             })
             const savedResult = await savedResponse.json()
             if (!savedResponse.ok) throw new Error(savedResult.error || "Не удалось сохранить общую запись")
+            setReportData((prev) => ({ ...prev, workEntries: [...prev.workEntries, newEntry] }))
             await refreshGlobalWeeklyReports()
             break
+          }
           case "pto":
             setPTOReportData((prev) => {
               const updated = {
@@ -1696,6 +1690,19 @@ export function ReportGenerationSection() {
       if (!response.ok) {
         toast({ title: "Не удалось удалить", description: result.error || "Попробуйте ещё раз", variant: "destructive" })
         return
+      }
+      await refreshGlobalWeeklyReports(
+        (entries) => (entries ?? []).filter((entry) => entry.id !== entryId),
+        { revalidate: false },
+      )
+      try {
+        const storedReport = JSON.parse(localStorage.getItem("reportData") || "{}")
+        if (Array.isArray(storedReport.workEntries)) {
+          storedReport.workEntries = storedReport.workEntries.filter((entry: WorkEntry) => entry.id !== entryId)
+          localStorage.setItem("reportData", JSON.stringify(storedReport))
+        }
+      } catch {
+        // The live state still removes the entry below if old local data is malformed.
       }
       await refreshGlobalWeeklyReports()
     }
