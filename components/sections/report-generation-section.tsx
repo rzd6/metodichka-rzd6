@@ -757,19 +757,28 @@ export function ReportGenerationSection() {
         return Array.isArray(result.data) ? result.data as GlobalWorkEntry[] : []
       }
       const entries = await requestList()
-      if (entries.length || typeof window === "undefined") return entries
+      if (typeof window === "undefined") return entries
+      const migrationKey = `globalWeeklyReportsMigrated:${currentUser.nickname}`
+      if (localStorage.getItem(migrationKey) === "1") return entries
+      if (entries.length > 0) {
+        localStorage.setItem(migrationKey, "1")
+        return entries
+      }
       try {
         const legacy = JSON.parse(localStorage.getItem("globalWeeklyReports") || "[]")
         const ownLegacyEntries = Array.isArray(legacy)
           ? legacy.filter((entry): entry is GlobalWorkEntry => entry?.userNickname === currentUser.nickname && typeof entry.id === "string")
           : []
         for (const entry of ownLegacyEntries) {
-          await fetch("/api/report-data", {
+          const response = await fetch("/api/report-data", {
             method: "POST",
             headers,
+            cache: "no-store",
             body: JSON.stringify({ username: currentUser.nickname, password: currentUser.password, entry }),
           })
+          if (!response.ok) throw new Error("Не удалось перенести старые записи отчётов")
         }
+        localStorage.setItem(migrationKey, "1")
         return ownLegacyEntries.length ? await requestList() : entries
       } catch {
         return entries
@@ -803,7 +812,8 @@ export function ReportGenerationSection() {
 
   const MAX_FILE_SIZE = 15 * 1024 * 1024
   const MAX_BATCH_SIZE = 3.5 * 1024 * 1024 // Leave room for multipart/form-data overhead on hosted runtimes
-  const MAX_ANALYSIS_BATCH_FILES = 2
+  const MAX_ANALYSIS_BATCH_SIZE = 3.5 * 1024 * 1024
+  const MAX_ANALYSIS_BATCH_FILES = 3
 
   // Helper function to load data from localStorage for specific report types
   const loadReportData = (key: string, setter: React.Dispatch<React.SetStateAction<any>>, preservePosition = false) => {
@@ -1053,20 +1063,13 @@ export function ReportGenerationSection() {
   const optimizeUploadFiles = async (files: File[]): Promise<File[]> => {
     return Promise.all(
       files.map(async (file) => {
-        if (!file.type.startsWith("image/")) return file
-        const needsFormatConversion = !["image/jpeg", "image/png", "image/webp"].includes(file.type)
-        if (!needsFormatConversion && file.size <= 700 * 1024) return file
+        if (!file.type.startsWith("image/") || file.size <= 700 * 1024) return file
         const bitmap = await createImageBitmap(file)
         const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
         const canvas = document.createElement("canvas")
         canvas.width = Math.max(1, Math.round(bitmap.width * scale))
         canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-        const context = canvas.getContext("2d")
-        if (!context) {
-          bitmap.close()
-          return file
-        }
-        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+        canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
         bitmap.close()
         const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82))
         return blob ? new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), { type: "image/jpeg" }) : file
@@ -1139,44 +1142,58 @@ export function ReportGenerationSection() {
       }
       setAnalysisProgress({ completed: 0, total: batches.length })
 
+      const requestAnalysis = async (files: File[]) => {
+        const formData = new FormData()
+        files.forEach((file) => formData.append("screenshots", file, file.name))
+        let response: Response | null = null
+        let result: any = {}
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
+          } catch (error) {
+            if (attempt === 2) throw error
+            await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1200))
+            continue
+          }
+          result = await response.json().catch(() => ({}))
+          if (![429, 503].includes(response.status) || attempt === 2) break
+          await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1800))
+        }
+        if (!response?.ok) throw new Error(result.error || `HTTP ${response?.status ?? "ошибка соединения"}`)
+        if (!Array.isArray(result.screenshots) || result.screenshots.length !== files.length) {
+          throw new Error("ИИ вернул не все изображения в пакете.")
+        }
+        return result as { week: { start: string; end: string }; screenshots: Omit<ScreenshotAnalysisItem, "file">[] }
+      }
+
+      const compressContextFiles = async (files: File[], maxDimension: number, quality: number) => Promise.all(files.map(async (file) => {
+        if (!file.type.startsWith("image/")) return file
+        const bitmap = await createImageBitmap(file)
+        const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height))
+        const canvas = document.createElement("canvas")
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+        canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+        bitmap.close()
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality))
+        if (!blob || blob.size >= file.size) return file
+        return new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), { type: "image/jpeg" })
+      }))
+
       let completedBatches = 0
       const failedBatches: string[] = []
+      const interviewShotIndexes = new Set<number>()
       for (const [batchIndex, batch] of batches.entries()) {
         try {
-          const formData = new FormData()
-          batch.files.forEach((file) => formData.append("screenshots", file, file.name))
-
-          let response: Response | null = null
-          let result: any = {}
-          for (let attempt = 0; attempt < 3; attempt += 1) {
-            try {
-              response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
-            } catch (error) {
-              if (attempt === 2) throw error
-              await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1200))
-              continue
-            }
-            result = await response.json().catch(() => ({}))
-            if (![429, 503].includes(response.status) || attempt === 2) break
-            await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1800))
-          }
-
-          if (!response?.ok) {
-            throw new Error(result.error || `HTTP ${response?.status ?? "ошибка соединения"}`)
-          }
-
-          const batchScreenshots: Omit<ScreenshotAnalysisItem, "file">[] = result.screenshots ?? []
-          if (batchScreenshots.length !== batch.files.length) {
-            throw new Error("ИИ вернул не все изображения в пакете.")
-          }
-
-          for (const item of batchScreenshots) {
+          const result = await requestAnalysis(batch.files)
+          for (const item of result.screenshots) {
             const index = batch.startIndex + item.index
             const groupId = `run-${analysisRunId}-batch-${batchIndex}-${item.groupId}`
             const previousGroupId = groupByScreenshotIndex.get(index)
             if (previousGroupId) joinGroups(previousGroupId, groupId)
             groupByScreenshotIndex.set(index, groupId)
             findGroupRoot(groupId)
+            if (item.expectedShots === 7) interviewShotIndexes.add(index)
             if (!screenshotByIndex.has(index) && imageFiles[index]) {
               screenshotByIndex.set(index, { ...item, index, groupId, file: imageFiles[index] })
             }
@@ -1187,6 +1204,58 @@ export function ReportGenerationSection() {
         } finally {
           completedBatches += 1
           setAnalysisProgress({ completed: completedBatches, total: batches.length })
+        }
+      }
+
+      const interviewStartsByGroup = new Map<string, number>()
+      for (const index of interviewShotIndexes) {
+        const groupId = groupByScreenshotIndex.get(index)
+        if (!groupId) continue
+        const root = findGroupRoot(groupId)
+        const groupIndexes = [...groupByScreenshotIndex.entries()]
+          .filter(([, candidateId]) => findGroupRoot(candidateId) === root)
+          .map(([candidateIndex]) => candidateIndex)
+        if (groupIndexes.length > 0) {
+          interviewStartsByGroup.set(root, Math.min(...groupIndexes))
+        }
+      }
+
+      const interviewStarts = [...new Set(interviewStartsByGroup.values())]
+        .filter((startIndex) => optimizedImages.length - startIndex > MAX_ANALYSIS_BATCH_FILES)
+      if (interviewStarts.length > 0) {
+        setAnalysisProgress({ completed: completedBatches, total: batches.length + interviewStarts.length })
+      }
+      for (const [interviewIndex, startIndex] of interviewStarts.entries()) {
+        const contextFiles = optimizedImages.slice(startIndex, startIndex + 7)
+        if (contextFiles.length <= MAX_ANALYSIS_BATCH_FILES) continue
+        try {
+          let preparedContext = contextFiles
+          if (preparedContext.reduce((total, file) => total + file.size, 0) > MAX_ANALYSIS_BATCH_SIZE) {
+            preparedContext = await compressContextFiles(preparedContext, 1200, 0.68)
+          }
+          if (preparedContext.reduce((total, file) => total + file.size, 0) > MAX_ANALYSIS_BATCH_SIZE) {
+            preparedContext = await compressContextFiles(preparedContext, 1000, 0.52)
+          }
+          if (preparedContext.reduce((total, file) => total + file.size, 0) > MAX_ANALYSIS_BATCH_SIZE) {
+            throw new Error("Семь кадров превышают лимит размера даже после сжатия.")
+          }
+
+          const result = await requestAnalysis(preparedContext)
+          for (const item of result.screenshots) {
+            const index = startIndex + item.index
+            const groupId = `run-${analysisRunId}-interview-${interviewIndex}-${item.groupId}`
+            const previousGroupId = groupByScreenshotIndex.get(index)
+            if (previousGroupId) joinGroups(previousGroupId, groupId)
+            groupByScreenshotIndex.set(index, groupId)
+            findGroupRoot(groupId)
+            if (imageFiles[index]) screenshotByIndex.set(index, { ...item, index, groupId, file: imageFiles[index] })
+          }
+          analysisWeek ??= result.week
+        } catch (error) {
+          failedBatches.push(`Контекст собеседования от кадра ${startIndex + 1}: ${error instanceof Error ? error.message : "ошибка анализа"}`)
+        } finally {
+          completedBatches += 1
+          setAnalysisProgress({ completed: completedBatches, total: batches.length + interviewStarts.length })
         }
       }
 
@@ -1320,9 +1389,33 @@ export function ReportGenerationSection() {
       : null)
   }
 
+  const findIncompleteWeeklyEntry = (
+    activityType: string,
+    title: string,
+    week: { start: string; end: string },
+    additionalFiles: number,
+  ) => {
+    const evidenceRule = getEvidenceRule(activityType, title)
+    if (!evidenceRule || additionalFiles <= 0) return null
+    const normalizedTitle = title.trim().toLocaleLowerCase("ru-RU")
+    const candidates = weeklyWorkEntries.filter((entry) => {
+      if (entry.activityType.trim().toLocaleLowerCase("ru-RU") !== activityType.trim().toLocaleLowerCase("ru-RU")) return false
+      if (entry.title.trim().toLocaleLowerCase("ru-RU") !== normalizedTitle) return false
+      const existingFileCount = Math.max(0, Number(entry.filesCount) || 0)
+      if (existingFileCount <= 0 || existingFileCount + additionalFiles > evidenceRule.max) return false
+      const evidenceDates = (entry.screenshotDates ?? []).map(parseReportDate).filter((date): date is string => Boolean(date))
+      const entryDate = evidenceDates.find((date) => date >= week.start && date <= week.end)
+        ?? parseReportDate(entry.uploadedOn)
+        ?? parseReportDate(entry.uploadDate)
+      return Boolean(entryDate && entryDate >= week.start && entryDate <= week.end)
+    })
+    return candidates.sort((left, right) => (right.uploadedOn ?? right.uploadDate).localeCompare(left.uploadedOn ?? left.uploadDate))[0] ?? null
+  }
+
   const uploadScreenshotGroup = async (group: ScreenshotAnalysisGroup) => {
     if (!screenshotAnalysis || isUploading || isUploadingAnalyzedGroups || uploadingScreenshotGroupId) return
-    if (!isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots)) {
+    const existingEntry = findIncompleteWeeklyEntry(group.activityType, group.activityTitle, screenshotAnalysis.week, group.screenshots.length)
+    if (!isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots) && !existingEntry) {
       toast({ title: "Активность пока неполная", description: `Для этой активности нужно ${getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)?.label ?? "больше доказательств"}. Добавьте недостающие скриншоты перед загрузкой.`, variant: "destructive" })
       return
     }
@@ -1331,6 +1424,7 @@ export function ReportGenerationSection() {
       const uploaded = await addEntry(group.screenshots.map((item) => item.file), "weekly", {
         title: group.activityTitle,
         activityType: group.activityType,
+        appendToEntryId: existingEntry?.id,
         keepDialogOpen: true,
         silent: true,
         screenshotDates: group.screenshots.map((item) => item.capturedDate).filter((date): date is string => Boolean(date)),
@@ -1361,7 +1455,10 @@ export function ReportGenerationSection() {
     target: typeof currentUploadTarget,
     week: { start: string; end: string },
   ) => {
-    const incompleteGroups = groups.filter((group) => !isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots))
+    const incompleteGroups = groups.filter((group) =>
+      !isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots)
+      && !(target === "weekly" && findIncompleteWeeklyEntry(group.activityType, group.activityTitle, week, group.screenshots.length)),
+    )
     if (incompleteGroups.length > 0) {
       toast({ title: "Есть незавершённые активности", description: `Дополните ${incompleteGroups.length} группу(ы) скриншотами до требуемого количества.`, variant: "destructive" })
       return
@@ -1370,9 +1467,13 @@ export function ReportGenerationSection() {
     let uploadedGroups = 0
     const failedGroups: ScreenshotAnalysisGroup[] = []
     for (const group of groups) {
+      const existingEntry = target === "weekly"
+        ? findIncompleteWeeklyEntry(group.activityType, group.activityTitle, week, group.screenshots.length)
+        : null
       const uploaded = await addEntry(group.screenshots.map((item) => item.file), target, {
         title: group.activityTitle,
         activityType: group.activityType,
+        appendToEntryId: existingEntry?.id,
         keepDialogOpen: true,
         silent: true,
         screenshotDates: group.screenshots.map((item) => item.capturedDate).filter((date): date is string => Boolean(date)),
@@ -1494,6 +1595,7 @@ export function ReportGenerationSection() {
           activityType?: string
           keepDialogOpen?: boolean
           silent?: boolean
+          appendToEntryId?: string
           screenshotDates?: string[]
           reviewFlags?: string[]
         },
@@ -1565,40 +1667,59 @@ export function ReportGenerationSection() {
     try {
       const folderUrls = await uploadToDrive(files, target, finalTitle, finalActivityType)
       const uploadedAt = new Date()
-      const newEntry: WorkEntry = {
-        id: `${Date.now()}`,
-        title: finalTitle,
-        activityType: finalActivityType,
-        folderUrl: folderUrls.length === 1 ? folderUrls[0] : folderUrls,
-        uploadDate: uploadedAt.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" }),
-        uploadedOn: getMoscowDate(uploadedAt),
-        screenshotDates: overrides?.screenshotDates ?? [],
-        reviewFlags: overrides?.reviewFlags ?? (target === "weekly" ? ["AI-проверка не выполнена"] : []),
-        filesCount: files.length,
-      }
+      const existingWeeklyEntry = target === "weekly" && overrides?.appendToEntryId
+        ? weeklyWorkEntries.find((entry) => entry.id === overrides.appendToEntryId) ?? null
+        : null
+      const newEntry: WorkEntry = existingWeeklyEntry
+        ? {
+            ...existingWeeklyEntry,
+            folderUrl: folderUrls.length === 1 ? folderUrls[0] : folderUrls.length > 1 ? folderUrls : existingWeeklyEntry.folderUrl,
+            screenshotDates: [...(existingWeeklyEntry.screenshotDates ?? []), ...(overrides?.screenshotDates ?? [])],
+            reviewFlags: [...new Set([
+              ...(existingWeeklyEntry.reviewFlags ?? []).filter((flag) => flag !== "AI-проверка не выполнена"),
+              ...(overrides?.reviewFlags ?? []),
+            ])],
+            filesCount: Math.max(0, Number(existingWeeklyEntry.filesCount) || 0) + files.length,
+          }
+        : {
+            id: `${Date.now()}`,
+            title: finalTitle,
+            activityType: finalActivityType,
+            folderUrl: folderUrls.length === 1 ? folderUrls[0] : folderUrls,
+            uploadDate: uploadedAt.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" }),
+            uploadedOn: getMoscowDate(uploadedAt),
+            screenshotDates: overrides?.screenshotDates ?? [],
+            reviewFlags: overrides?.reviewFlags ?? (target === "weekly" ? ["AI-проверка не выполнена"] : []),
+            filesCount: files.length,
+          }
 
 
         switch (target) {
-          case "weekly": {
-            const globalEntry: GlobalWorkEntry = {
-              ...newEntry,
-              userNickname: currentUser?.nickname || nickname || "Unknown",
-              userPosition: reportData.position || "Не указана",
-            }
+          case "weekly":
             if (!currentUser?.nickname || !currentUser.password) {
               throw new Error("Не удалось подтвердить аккаунт для сохранения общей записи")
+            }
+            const globalEntry: GlobalWorkEntry = {
+              ...newEntry,
+              userNickname: currentUser.nickname,
+              userPosition: ownGlobalWeeklyEntries.find((entry) => entry.id === newEntry.id)?.userPosition || reportData.position || "Не указана",
             }
             const savedResponse = await fetch("/api/report-data", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              cache: "no-store",
               body: JSON.stringify({ username: currentUser.nickname, password: currentUser.password, entry: globalEntry }),
             })
             const savedResult = await savedResponse.json()
             if (!savedResponse.ok) throw new Error(savedResult.error || "Не удалось сохранить общую запись")
-            setReportData((prev) => ({ ...prev, workEntries: [...prev.workEntries, newEntry] }))
+            setReportData((prev) => ({
+              ...prev,
+              workEntries: existingWeeklyEntry
+                ? prev.workEntries.map((entry) => entry.id === newEntry.id ? newEntry : entry)
+                : [...prev.workEntries, newEntry],
+            }))
             await refreshGlobalWeeklyReports()
             break
-          }
           case "pto":
             setPTOReportData((prev) => {
               const updated = {
@@ -1697,19 +1818,6 @@ export function ReportGenerationSection() {
       if (!response.ok) {
         toast({ title: "Не удалось удалить", description: result.error || "Попробуйте ещё раз", variant: "destructive" })
         return
-      }
-      await refreshGlobalWeeklyReports(
-        (entries) => (entries ?? []).filter((entry) => entry.id !== entryId),
-        { revalidate: false },
-      )
-      try {
-        const storedReport = JSON.parse(localStorage.getItem("reportData") || "{}")
-        if (Array.isArray(storedReport.workEntries)) {
-          storedReport.workEntries = storedReport.workEntries.filter((entry: WorkEntry) => entry.id !== entryId)
-          localStorage.setItem("reportData", JSON.stringify(storedReport))
-        }
-      } catch {
-        // The live state still removes the entry below if old local data is malformed.
       }
       await refreshGlobalWeeklyReports()
     }
@@ -4748,7 +4856,7 @@ export function ReportGenerationSection() {
                     {isUploadingAnalyzedGroups ? "Загружаю группы…" : `Разложить и загрузить все группы (${screenshotAnalysis.groups.length})`}
                   </Button>
                 )}
-                <p className="text-xs text-muted-foreground">Выбирайте или исключайте каждую активность прямо в её карточке. Неполные группы и дежурства с интервалом менее 10 минут загрузить нельзя.</p>
+                <p className="text-xs text-muted-foreground">Выбирайте или исключайте ��аждую активность прямо в её карточке. Неполные группы и дежурства с интервалом менее 10 минут загрузить нельзя.</p>
               </section>
             )}
             {currentUploadTarget === "weekly" && pendingFiles.some((file) => file.type.startsWith("image/")) && !screenshotAnalysis ? (

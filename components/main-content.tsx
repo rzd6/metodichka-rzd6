@@ -60,6 +60,25 @@ function MainContentInner() {
     return () => window.removeEventListener("customBgUpdated", loadCustomBg)
   }, [])
 
+  // Sync the sheet first so account warnings use the latest medical-card value.
+  useEffect(() => {
+    const auth = localStorage.getItem("currentUser")
+    if (!auth) return
+
+    const refreshAfterSheetSync = async () => {
+      try {
+        await fetch("/api/sync-from-sheets", { cache: "no-store" })
+      } catch {
+        // Still refresh from the database if the sheet service is unavailable.
+      }
+      await refreshCurrentUserRef.current?.()
+      setShowAccountWarnings(true)
+    }
+
+    void refreshAfterSheetSync()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Poll global tech mode from Supabase every 10 seconds
   useEffect(() => {
     const fetchTechMode = async () => {
@@ -102,7 +121,7 @@ function MainContentInner() {
 
   // Keeps a stable reference to the latest refreshFromDb so handleSectionChange
   // can call it without capturing a stale closure.
-  const refreshCurrentUserRef = useRef<(() => Promise<boolean>) | null>(null)
+  const refreshCurrentUserRef = useRef<(() => Promise<void>) | null>(null)
 
   const handleSectionChange = useCallback((section: string) => {
     setActiveSection(section)
@@ -131,15 +150,15 @@ function MainContentInner() {
     setUser(userData)
 
     // Verify + refresh from DB in background (does NOT log out on network error)
-    const refreshFromDb = async (currentData: LocalUser): Promise<boolean> => {
+    const refreshFromDb = async (currentData: LocalUser) => {
       // Dev test account lives only in localStorage — skip DB verification entirely
-      if ((currentData as any).isDev === true || currentData.id === "dev-test-account") return true
+      if ((currentData as any).isDev === true || currentData.id === "dev-test-account") return
 
       try {
         const allUsers = await getAllUsers(true)
         // The user directory helper returns an empty list when its request fails.
         // Keep the current session in that case instead of treating it as a deleted account.
-        if (allUsers.length === 0) return false
+        if (allUsers.length === 0) return
 
         const dbUser = allUsers.find((u) => String(u.id) === String(currentData.id))
 
@@ -147,7 +166,7 @@ function MainContentInner() {
           // Account was explicitly deleted — log out
           localStorage.removeItem("currentUser")
           window.location.replace("/login")
-          return false
+          return
         }
 
         if (
@@ -179,33 +198,22 @@ function MainContentInner() {
           setUser(updated)
           window.dispatchEvent(new Event("userDataUpdated"))
         }
-        return true
       } catch {
         // Network error — keep the user logged in, don't do anything
-        return false
       }
     }
 
     // Expose a no-arg version so handleSectionChange can trigger it
     refreshCurrentUserRef.current = async () => {
       const latest = localStorage.getItem("currentUser")
-      if (!latest) return false
-      try {
-        return await refreshFromDb(JSON.parse(latest))
-      } catch {
-        return false
+      if (latest) {
+        try {
+          await refreshFromDb(JSON.parse(latest))
+        } catch { }
       }
     }
 
-    void (async () => {
-      try {
-        const response = await fetch("/api/sync-from-sheets", { cache: "no-store" })
-        if (!response.ok) return
-        if (await refreshFromDb(userData)) setShowAccountWarnings(true)
-      } catch {
-        // Do not show account warnings from stale cached profile data.
-      }
-    })()
+    refreshFromDb(userData)
 
     // Read persisted states before loading articles so automatic opening follows Neon data.
     const checkUnreadNotifications = async () => {
@@ -326,23 +334,9 @@ function MainContentInner() {
           </div>
         </main>
         {showAccountWarnings && user && (() => {
-          const rawMedicalCard = user.medicalCard?.trim() ?? ""
-          const isoMatch = rawMedicalCard.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
-          const localMatch = rawMedicalCard.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/)
-          const year = isoMatch ? Number(isoMatch[1]) : localMatch ? Number(localMatch[3].length === 2 ? `20${localMatch[3]}` : localMatch[3]) : 0
-          const month = Number(isoMatch?.[2] ?? localMatch?.[2] ?? 0)
-          const day = Number(isoMatch?.[3] ?? localMatch?.[1] ?? 0)
-          const parsedExpiry = year && month >= 1 && month <= 12 && day >= 1 && day <= 31
-            ? new Date(Date.UTC(year, month - 1, day))
-            : null
-          const expiryDate = parsedExpiry &&
-            parsedExpiry.getUTCFullYear() === year &&
-            parsedExpiry.getUTCMonth() === month - 1 &&
-            parsedExpiry.getUTCDate() === day
-            ? parsedExpiry.toISOString().slice(0, 10)
-            : null
-          const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
-          const medicalExpired = Boolean(expiryDate && expiryDate < today)
+          const match = user.medicalCard?.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/)
+          const expiry = match ? new Date(Number(match[3].length === 2 ? `20${match[3]}` : match[3]), Number(match[2]) - 1, Number(match[1])) : null
+          const medicalExpired = Boolean(expiry && expiry.getTime() <= Date.now())
           if (!medicalExpired) return null
           return (
             <Dialog open={showAccountWarnings} onOpenChange={setShowAccountWarnings}>

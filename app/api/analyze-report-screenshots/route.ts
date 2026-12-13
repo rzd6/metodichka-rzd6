@@ -33,11 +33,21 @@ const ACTIVITY_TYPES = [
   "Другое",
 ] as const
 
+const capturedTimeSchema = z.preprocess((value) => {
+  if (typeof value !== "string") return null
+  const match = value.trim().match(/(?:^|\D)(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(?:МСК|UTC[+-]?\d{1,2})?)?(?:$|\D)/i)
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  if (hours > 23 || minutes > 59) return null
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`
+}, z.string().regex(/^\d{2}:\d{2}$/).nullable())
+
 const analysisSchema = z.object({
   screenshots: z.array(z.object({
     index: z.number().int().min(0).max(MAX_SCREENSHOTS - 1),
     capturedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
-    capturedTime: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
+    capturedTime: capturedTimeSchema,
     hudTimeVisible: z.boolean(),
     chatTimestampVisible: z.boolean(),
     serverSignatureVisible: z.boolean(),
@@ -163,11 +173,12 @@ export async function POST(request: NextRequest) {
       "Не пиши связный пересказ, объяснение или общий summary. Возвращай только требуемые структурированные поля по каждому изображению.",
       "В issues перечисли только конкретные проблемы: нет читаемого времени, нет подписи сервера, не видно подтверждающей фразы, дата вне текущей недели либо распознавание неуверенное. Не отмечай недостаток/избыток кадров в группе: соседние партии могут содержать другие кадры того же события; количество проверяется после их объединения. Если значение не удаётся проверить, обозначь это как непроверяемое, не как доказанное нарушение.",
       "Скриншоты передаются в том же порядке, что указанные ниже номера. Верни один элемент screenshots на каждый входной файл и точные исходные index.",
+      "Верни JSON-объект вида {screenshots:[{index,capturedDate,capturedTime,hudTimeVisible,chatTimestampVisible,serverSignatureVisible,serverSignatureText,requiredChatPhraseVisible,chatExcerpt,activityType,activityTitle,groupId,shotNumber,expectedShots,issues}]}. capturedDate и capturedTime — строка или null; serverSignatureText и chatExcerpt — строка или null; hudTimeVisible, chatTimestampVisible, serverSignatureVisible и requiredChatPhraseVisible — boolean; index, shotNumber и expectedShots — число (expectedShots может быть null); issues — массив строк; остальные поля — строки. Индекс каждого элемента должен соответствовать номеру изображения выше.",
       "Файлы: " + attachments.map((item) => `${item.index}: ${item.filename}; дата/время из имени: ${item.filenameTime.date ?? "нет"} ${item.filenameTime.time ?? ""}`).join("\n"),
     ].join("\n\n")
 
     const generationOptions = {
-      output: Output.object({ schema: analysisSchema }),
+      output: Output.json(),
       messages: [{
         role: "user" as const,
         content: [
@@ -189,9 +200,7 @@ export async function POST(request: NextRequest) {
           return await generateText({ model: google(modelId), ...generationOptions })
         } catch (error) {
           const status = getProviderStatus(error)
-          const message = error instanceof Error ? error.message.toLowerCase() : ""
-          const isTooSmallImage = message.includes("at least 32 pixels")
-          if ((status !== 400 && status !== 429 && status !== 503) || isTooSmallImage) throw error
+          if (status !== 429 && status !== 503) throw error
           lastError = error
 
           const nextModel = GEMINI_MODEL_ORDER[index + 1]
@@ -209,8 +218,19 @@ export async function POST(request: NextRequest) {
       throw lastError
     })()
 
+    const parsedOutput = analysisSchema.safeParse(result.output)
+    if (!parsedOutput.success) {
+      console.warn("[api/analyze-report-screenshots] Gemini returned an invalid JSON shape", {
+        issuePaths: parsedOutput.error.issues.map((issue) => issue.path.join(".")),
+      })
+      return NextResponse.json(
+        { error: "Gemini вернул ответ в неожиданном формате. Повторите проверку этой партии." },
+        { status: 502 },
+      )
+    }
+
     const checked = new Set<number>()
-    const uniqueItems = result.output.screenshots.filter((item) => {
+    const uniqueItems = parsedOutput.data.screenshots.filter((item) => {
       if (item.index >= files.length || checked.has(item.index)) return false
       checked.add(item.index)
       return true

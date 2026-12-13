@@ -84,6 +84,7 @@ async function apiFetch(path: string, options?: RequestInit) {
   const base = typeof window !== "undefined" ? "" : (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000")
   const res = await fetch(`${base}${path}`, {
     ...options,
+    cache: options?.cache ?? "no-store",
     headers: { "Content-Type": "application/json", ...(options?.headers ?? {}) },
   })
   return res.json()

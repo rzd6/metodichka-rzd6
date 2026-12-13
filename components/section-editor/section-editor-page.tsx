@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useCallback } from "react"
+import { Eye, EyeOff } from "lucide-react"
 import { useTheme } from "@/contexts/theme-context"
 import { getThemeColor } from "@/lib/theme-utils"
 import { SectionEditorCanvas } from "./section-editor-canvas"
@@ -48,6 +49,7 @@ export function SectionEditorPage({
   })
 
   const [saving, setSaving] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const handleSave = useCallback(async () => {
@@ -80,44 +82,50 @@ export function SectionEditorPage({
         />
       </div>
 
-      <div className={`mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm ${isDark ? "border-white/10 bg-white/[0.03] text-white/65" : "border-black/10 bg-black/[0.02] text-black/60"}`}>
-        <span className="font-medium">Структура раздела</span>
-        <span aria-live="polite">Блоков: {draft.content.length}</span>
-      </div>
-
+      {/* Save error banner */}
       {saveError && (
-        <div role="alert" className="mx-4 mt-3 flex items-center gap-2 rounded-xl border border-red-500/40 px-4 py-2.5 text-xs text-red-400" style={{ backgroundColor: "rgba(239,68,68,0.08)" }}>
+        <div className="mx-4 mt-3 px-4 py-2.5 rounded-xl border border-red-500/40 text-xs text-red-400 flex items-center gap-2" style={{ backgroundColor: "rgba(239,68,68,0.08)" }}>
           <span className="flex-1">{saveError}</span>
-          <button type="button" aria-label="Скрыть сообщение об ошибке" onClick={() => setSaveError(null)} className="text-red-400 hover:text-red-300">Закрыть</button>
+          <button onClick={() => setSaveError(null)} className="text-red-400 hover:text-red-300">✕</button>
         </div>
       )}
 
-      <div className="grid items-start gap-5 px-4 pt-4 pb-8 lg:grid-cols-2">
-        <section aria-label="Редактирование блоков раздела" className="min-w-0">
-          <div className={`mb-3 flex items-center justify-between rounded-xl border px-4 py-3 ${isDark ? "border-white/10 bg-white/[0.03]" : "border-black/10 bg-black/[0.02]"}`}>
-            <div>
-              <h2 className="text-sm font-semibold">Редактор блоков</h2>
-              <p className={`mt-1 text-xs ${isDark ? "text-white/50" : "text-black/45"}`}>Добавляйте и переставляйте элементы</p>
-            </div>
-            <span className="rounded-full px-2.5 py-1 text-xs font-medium" style={{ backgroundColor: `${tieColor}20`, color: tieColor }}>{draft.content.length} блоков</span>
+      <div className="pt-4 pb-8">
+        <div className="mb-3 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setPreviewOpen((open) => !open)}
+            aria-expanded={previewOpen}
+            aria-controls={previewOpen ? "section-live-preview" : undefined}
+            className={`inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 ${isDark ? "border-white/15 text-white/75 hover:bg-white/8 focus-visible:ring-white/40" : "border-black/15 text-black/70 hover:bg-black/5 focus-visible:ring-black/30"}`}
+          >
+            {previewOpen ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+            {previewOpen ? "Скрыть предпросмотр" : "Предпросмотр"}
+          </button>
+        </div>
+        <div className={previewOpen ? "grid items-start gap-6 lg:grid-cols-2" : ""}>
+          <div className="min-w-0">
+            <SectionEditorCanvas
+              blocks={draft.content}
+              onChange={(content) => setDraft((d) => ({ ...d, content }))}
+              tieColor={tieColor}
+              isDark={isDark}
+            />
           </div>
-          <SectionEditorCanvas
-            blocks={draft.content}
-            onChange={(content) => setDraft((d) => ({ ...d, content }))}
-            tieColor={tieColor}
-            isDark={isDark}
-          />
-        </section>
-        <aside aria-label="Предпросмотр раздела" className={`min-w-0 rounded-2xl border p-4 lg:sticky lg:top-24 ${isDark ? "border-white/10 bg-white/[0.025]" : "border-black/10 bg-white/65"}`}>
-          <div className={`mb-4 flex items-center justify-between border-b pb-3 ${isDark ? "border-white/10" : "border-black/10"}`}>
-            <div>
-              <h2 className="text-sm font-semibold">Предпросмотр</h2>
-              <p className={`mt-1 text-xs ${isDark ? "text-white/50" : "text-black/45"}`}>Так раздел увидят пользователи</p>
-            </div>
-            <span aria-hidden="true" className="size-2 rounded-full" style={{ backgroundColor: tieColor }} />
-          </div>
-          <CustomSectionView section={draft} />
-        </aside>
+          {previewOpen && (
+            <aside
+              id="section-live-preview"
+              aria-label="Предпросмотр раздела"
+              className={`min-w-0 rounded-2xl border p-4 lg:sticky lg:top-24 ${isDark ? "border-white/10 bg-white/[0.03]" : "border-black/10 bg-white"}`}
+            >
+              <div className={`mb-4 flex items-center justify-between border-b pb-3 ${isDark ? "border-white/10" : "border-black/10"}`}>
+                <p className={`text-xs font-semibold uppercase tracking-wide ${isDark ? "text-white/50" : "text-black/45"}`}>Живой предпросмотр</p>
+                <span className={`text-xs ${isDark ? "text-white/45" : "text-black/40"}`}>{draft.content.length} блоков</span>
+              </div>
+              <CustomSectionView section={draft} />
+            </aside>
+          )}
+        </div>
       </div>
     </div>
   )
