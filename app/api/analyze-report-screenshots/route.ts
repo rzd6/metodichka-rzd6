@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { groq } from "@ai-sdk/groq"
+import { google } from "@ai-sdk/google"
 import { generateText, Output } from "ai"
 import { z } from "zod"
 
@@ -9,6 +9,8 @@ export const maxDuration = 120
 const MAX_SCREENSHOTS = 7
 const MAX_FILE_BYTES = 3.5 * 1024 * 1024
 const MAX_TOTAL_BYTES = 3.5 * 1024 * 1024
+const GEMINI_MODEL_ORDER = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"] as const
+const GEMINI_FALLBACK_DELAY_MS = 1_750
 const ACTIVITY_TYPES = [
   "Лекция",
   "Лекция про объекты железной дороги",
@@ -179,11 +181,31 @@ export async function POST(request: NextRequest) {
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(105_000),
     }
-    const result = await generateText({
-      model: groq("meta-llama/llama-4-scout-17b-16e-instruct"),
-      ...generationOptions,
-      maxRetries: 1,
-    })
+    const result = await (async () => {
+      let lastError: unknown
+
+      for (const [index, modelId] of GEMINI_MODEL_ORDER.entries()) {
+        try {
+          return await generateText({ model: google(modelId), ...generationOptions })
+        } catch (error) {
+          const status = getProviderStatus(error)
+          if (status !== 429 && status !== 503) throw error
+          lastError = error
+
+          const nextModel = GEMINI_MODEL_ORDER[index + 1]
+          if (!nextModel) throw error
+
+          console.warn("[api/analyze-report-screenshots] Gemini model unavailable; switching models", {
+            modelId,
+            nextModel,
+            status,
+          })
+          await new Promise((resolve) => setTimeout(resolve, GEMINI_FALLBACK_DELAY_MS))
+        }
+      }
+
+      throw lastError
+    })()
 
     const checked = new Set<number>()
     const uniqueItems = result.output.screenshots.filter((item) => {
@@ -242,30 +264,30 @@ export async function POST(request: NextRequest) {
 
     if (providerStatus === 429) {
       return NextResponse.json(
-        { error: "Groq временно ограничил частоту запросов. Попробуйте отправить изображения позже." },
+        { error: "Google Gemini временно ограничил частоту запросов. Попробуйте отправить изображения позже." },
         { status: 429 },
       )
     }
     if (providerStatus === 503) {
       return NextResponse.json(
-        { error: "Модель анализа изображений временно перегружена. Попробуйте позже." },
+        { error: "Модели Google Gemini сейчас перегружены. Попробуйте отправить изображения позже." },
         { status: 503 },
       )
     }
     if (providerStatus === 401 || providerStatus === 403) {
-      return NextResponse.json({ error: "Groq отклонил запрос. Проверьте GROQ_API_KEY и доступ к модели." }, { status: 503 })
+      return NextResponse.json({ error: "Google отклонил запрос. Проверьте GOOGLE_GENERATIVE_AI_API_KEY и доступ аккаунта к Gemini API." }, { status: 503 })
     }
     if (providerStatus === 404) {
-      return NextResponse.json({ error: "Модель анализа изображений не найдена или недоступна." }, { status: 503 })
+      return NextResponse.json({ error: "Модель Gemini не найдена или недоступна в Google AI API." }, { status: 503 })
     }
     if (providerStatus === 400) {
       const message = error instanceof Error ? error.message.toLowerCase() : ""
       if (message.includes("at least 32 pixels")) {
         return NextResponse.json({ error: "Изображение слишком маленькое для анализа: минимальный размер — 32 × 32 пикселя." }, { status: 422 })
       }
-      return NextResponse.json({ error: "Провайдер отклонил изображение или формат запроса. Проверьте файл и попробуйте ещё раз." }, { status: 422 })
+      return NextResponse.json({ error: "Gemini отклонил изображение или формат запроса. Проверьте файл и попробуйте ещё раз." }, { status: 422 })
     }
 
-    return NextResponse.json({ error: "Не удалось проверить эту партию изображений. Попробуйте позже." }, { status: 502 })
+    return NextResponse.json({ error: "Gemini не смог проверить эту партию изображений. Попробуйте позже." }, { status: 502 })
   }
 }
