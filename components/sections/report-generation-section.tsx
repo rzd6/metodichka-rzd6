@@ -2104,7 +2104,10 @@ export function ReportGenerationSection() {
   }
 
   const getRequirementsForCurrentReport = (): string[] | null => {
-    const position = previewPosition || currentUser?.position || ""
+    let position = previewPosition || currentUser?.position || ""
+
+    // Нормализуем позицию: убираем префиксы вроде [ТЧ], [ЭО], [РЖД] и т.д.
+    position = position.replace(/^\[.*?\]\s*/, "").trim()
 
     if (!position) return null
 
