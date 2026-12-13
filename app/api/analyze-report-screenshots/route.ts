@@ -163,11 +163,12 @@ export async function POST(request: NextRequest) {
       "Не пиши связный пересказ, объяснение или общий summary. Возвращай только требуемые структурированные поля по каждому изображению.",
       "В issues перечисли только конкретные проблемы: нет читаемого времени, нет подписи сервера, не видно подтверждающей фразы, дата вне текущей недели либо распознавание неуверенное. Не отмечай недостаток/избыток кадров в группе: соседние партии могут содержать другие кадры того же события; количество проверяется после их объединения. Если значение не удаётся проверить, обозначь это как непроверяемое, не как доказанное нарушение.",
       "Скриншоты передаются в том же порядке, что указанные ниже номера. Верни один элемент screenshots на каждый входной файл и точные исходные index.",
+      "Верни JSON-объект вида {screenshots:[{index,capturedDate,capturedTime,hudTimeVisible,chatTimestampVisible,serverSignatureVisible,serverSignatureText,requiredChatPhraseVisible,chatExcerpt,activityType,activityTitle,groupId,shotNumber,expectedShots,issues}]}. capturedDate и capturedTime — строка или null; serverSignatureText и chatExcerpt — строка или null; hudTimeVisible, chatTimestampVisible, serverSignatureVisible и requiredChatPhraseVisible — boolean; index, shotNumber и expectedShots — число (expectedShots может быть null); issues — массив строк; остальные поля — строки. Индекс каждого элемента должен соответствовать номеру изображения выше.",
       "Файлы: " + attachments.map((item) => `${item.index}: ${item.filename}; дата/время из имени: ${item.filenameTime.date ?? "нет"} ${item.filenameTime.time ?? ""}`).join("\n"),
     ].join("\n\n")
 
     const generationOptions = {
-      output: Output.object({ schema: analysisSchema }),
+      output: Output.json(),
       messages: [{
         role: "user" as const,
         content: [
@@ -207,8 +208,19 @@ export async function POST(request: NextRequest) {
       throw lastError
     })()
 
+    const parsedOutput = analysisSchema.safeParse(result.output)
+    if (!parsedOutput.success) {
+      console.warn("[api/analyze-report-screenshots] Gemini returned an invalid JSON shape", {
+        issuePaths: parsedOutput.error.issues.map((issue) => issue.path.join(".")),
+      })
+      return NextResponse.json(
+        { error: "Gemini вернул ответ в неожиданном формате. Повторите проверку этой партии." },
+        { status: 502 },
+      )
+    }
+
     const checked = new Set<number>()
-    const uniqueItems = result.output.screenshots.filter((item) => {
+    const uniqueItems = parsedOutput.data.screenshots.filter((item) => {
       if (item.index >= files.length || checked.has(item.index)) return false
       checked.add(item.index)
       return true
