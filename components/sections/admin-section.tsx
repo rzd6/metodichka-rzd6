@@ -1089,6 +1089,7 @@ export function AdminSection() {
                         {canSeePassword(user) && (
                           <div className="relative">
                             <Input
+                              key={`password-input-${showEditPassword}`}
                               type={showEditPassword ? "text" : "password"}
                               value={editPassword}
                               onChange={(e) => setEditPassword(e.target.value)}

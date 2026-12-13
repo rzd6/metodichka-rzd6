@@ -1396,20 +1396,28 @@ export function ReportGenerationSection() {
     additionalFiles: number,
   ) => {
     const evidenceRule = getEvidenceRule(activityType, title)
-    if (!evidenceRule || additionalFiles <= 0) return null
     const normalizedTitle = title.trim().toLocaleLowerCase("ru-RU")
     const candidates = weeklyWorkEntries.filter((entry) => {
       if (entry.activityType.trim().toLocaleLowerCase("ru-RU") !== activityType.trim().toLocaleLowerCase("ru-RU")) return false
       if (entry.title.trim().toLocaleLowerCase("ru-RU") !== normalizedTitle) return false
-      const existingFileCount = Math.max(0, Number(entry.filesCount) || 0)
-      if (existingFileCount <= 0 || existingFileCount + additionalFiles > evidenceRule.max) return false
       const evidenceDates = (entry.screenshotDates ?? []).map(parseReportDate).filter((date): date is string => Boolean(date))
       const entryDate = evidenceDates.find((date) => date >= week.start && date <= week.end)
         ?? parseReportDate(entry.uploadedOn)
         ?? parseReportDate(entry.uploadDate)
       return Boolean(entryDate && entryDate >= week.start && entryDate <= week.end)
     })
-    return candidates.sort((left, right) => (right.uploadedOn ?? right.uploadDate).localeCompare(left.uploadedOn ?? left.uploadDate))[0] ?? null
+    // Сортируем: сначала неполные (есть место для новых скриншотов), потом полные
+    return candidates.sort((left, right) => {
+      const leftRule = getEvidenceRule(left.activityType, left.title)
+      const rightRule = getEvidenceRule(right.activityType, right.title)
+      const leftCount = Math.max(0, Number(left.filesCount) || 0)
+      const rightCount = Math.max(0, Number(right.filesCount) || 0)
+      const leftHasSpace = !leftRule || leftCount + additionalFiles <= leftRule.max
+      const rightHasSpace = !rightRule || rightCount + additionalFiles <= rightRule.max
+      if (leftHasSpace && !rightHasSpace) return -1
+      if (!leftHasSpace && rightHasSpace) return 1
+      return (right.uploadedOn ?? right.uploadDate).localeCompare(left.uploadedOn ?? left.uploadDate)
+    })[0] ?? null
   }
 
   const uploadScreenshotGroup = async (group: ScreenshotAnalysisGroup) => {
