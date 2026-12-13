@@ -105,6 +105,13 @@ function getProviderStatus(error: unknown) {
 
 export async function POST(request: NextRequest) {
   try {
+    if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+      return NextResponse.json(
+        { error: "GOOGLE_GENERATIVE_AI_API_KEY не настроен. Добавьте ключ Google AI API в переменные окружения хостинга." },
+        { status: 500 },
+      )
+    }
+
     const origin = request.headers.get("origin")
     const fetchSite = request.headers.get("sec-fetch-site")
     const acceptedHosts = [

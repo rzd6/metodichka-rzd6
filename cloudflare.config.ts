@@ -49,6 +49,7 @@ export default defineConfig({
       // Secrets — значения хранятся в дашборде, здесь только объявление
       GOOGLE_CLIENT_SECRET: bindings.secret(),
       GOOGLE_REFRESH_TOKEN: bindings.secret(),
+      GOOGLE_GENERATIVE_AI_API_KEY: bindings.secret(),
       GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: bindings.secret(),
       GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY_2: bindings.secret(),
       POSTGRES_PASSWORD: bindings.secret(),
