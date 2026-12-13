@@ -203,6 +203,22 @@ function MainContentInner() {
       }
     }
 
+    // Refresh user data when returning to the tab, so medical card updates from the DB
+    // are picked up without a full page reload.
+    const handleWindowFocus = () => {
+      const stored = localStorage.getItem("currentUser")
+      if (stored) {
+        try {
+          const latest = JSON.parse(stored)
+          refreshFromDb(latest)
+        } catch {
+          // ignore
+        }
+      }
+    }
+    window.addEventListener("focus", handleWindowFocus)
+    return () => window.removeEventListener("focus", handleWindowFocus)
+
     // Expose a no-arg version so handleSectionChange can trigger it
     refreshCurrentUserRef.current = async () => {
       const latest = localStorage.getItem("currentUser")
@@ -334,8 +350,21 @@ function MainContentInner() {
           </div>
         </main>
         {showAccountWarnings && user && (() => {
-          const match = user.medicalCard?.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/)
-          const expiry = match ? new Date(Number(match[3].length === 2 ? `20${match[3]}` : match[3]), Number(match[2]) - 1, Number(match[1])) : null
+          const rawCard = user.medicalCard || ""
+          // Поддерживаем форматы: 11.12.2026, 11/12/2026, 11-12-2026, 2026-12-11, 11.12.26
+          const match = rawCard.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/) || rawCard.match(/(\d{4})[./-](\d{1,2})[./-](\d{1,2})/)
+          let expiry: Date | null = null
+          if (match) {
+            if (match[1].length === 4) {
+              // YYYY-MM-DD or YYYY.MM.DD
+              expiry = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+            } else {
+              // DD.MM.YYYY or DD.MM.YY
+              const year = Number(match[3])
+              const fullYear = year < 100 ? 2000 + year : year
+              expiry = new Date(fullYear, Number(match[2]) - 1, Number(match[1]))
+            }
+          }
           const medicalExpired = Boolean(expiry && expiry.getTime() <= Date.now())
           if (!medicalExpired) return null
           return (
@@ -349,6 +378,16 @@ function MainContentInner() {
                   Медицинская карта закончилась ({user.medicalCard}). Требуется её обновить.
                 </div>
                 <DialogFooter>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAccountWarnings(false)
+                      refreshCurrentUserRef.current?.()
+                    }}
+                    className="min-h-11 rounded-xl border border-white/20 px-5 py-2.5 text-sm font-medium hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                  >
+                    Обновить данные
+                  </button>
                   <button type="button" onClick={() => setShowAccountWarnings(false)} className="min-h-11 rounded-xl border border-white/20 px-5 py-2.5 text-sm font-medium hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
                     Закрыть
                   </button>
