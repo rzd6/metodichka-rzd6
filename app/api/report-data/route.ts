@@ -108,8 +108,11 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Недостаточно прав для удаления этой записи" }, { status: 403 })
     }
 
-    const { error } = await db.from("app_settings").delete().eq("key", key)
+    const { data: deletedRows, error } = await db.from("app_settings").delete().eq("key", key).select("key")
     if (error) throw error
+    if (!deletedRows?.length) {
+      return NextResponse.json({ error: "Запись не удалена. Обновите список и попробуйте ещё раз." }, { status: 409 })
+    }
     return NextResponse.json({ success: true })
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to delete report" }, { status: 500 })

@@ -1,10 +1,12 @@
 "use client"
 
 import { useState, useCallback } from "react"
+import { Eye, EyeOff } from "lucide-react"
 import { useTheme } from "@/contexts/theme-context"
 import { getThemeColor } from "@/lib/theme-utils"
 import { SectionEditorCanvas } from "./section-editor-canvas"
 import { SectionEditorHeader } from "./section-editor-header"
+import { CustomSectionView } from "@/components/sections/custom-section-view"
 import type { CustomSection } from "@/data/custom-sections"
 
 interface Actor {
@@ -47,6 +49,7 @@ export function SectionEditorPage({
   })
 
   const [saving, setSaving] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const handleSave = useCallback(async () => {
@@ -87,14 +90,42 @@ export function SectionEditorPage({
         </div>
       )}
 
-      {/* Canvas */}
       <div className="pt-4 pb-8">
-        <SectionEditorCanvas
-          blocks={draft.content}
-          onChange={(content) => setDraft((d) => ({ ...d, content }))}
-          tieColor={tieColor}
-          isDark={isDark}
-        />
+        <div className="mb-3 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setPreviewOpen((open) => !open)}
+            aria-expanded={previewOpen}
+            aria-controls={previewOpen ? "section-live-preview" : undefined}
+            className={`inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 ${isDark ? "border-white/15 text-white/75 hover:bg-white/8 focus-visible:ring-white/40" : "border-black/15 text-black/70 hover:bg-black/5 focus-visible:ring-black/30"}`}
+          >
+            {previewOpen ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+            {previewOpen ? "Скрыть предпросмотр" : "Предпросмотр"}
+          </button>
+        </div>
+        <div className={previewOpen ? "grid items-start gap-6 lg:grid-cols-2" : ""}>
+          <div className="min-w-0">
+            <SectionEditorCanvas
+              blocks={draft.content}
+              onChange={(content) => setDraft((d) => ({ ...d, content }))}
+              tieColor={tieColor}
+              isDark={isDark}
+            />
+          </div>
+          {previewOpen && (
+            <aside
+              id="section-live-preview"
+              aria-label="Предпросмотр раздела"
+              className={`min-w-0 rounded-2xl border p-4 lg:sticky lg:top-24 ${isDark ? "border-white/10 bg-white/[0.03]" : "border-black/10 bg-white"}`}
+            >
+              <div className={`mb-4 flex items-center justify-between border-b pb-3 ${isDark ? "border-white/10" : "border-black/10"}`}>
+                <p className={`text-xs font-semibold uppercase tracking-wide ${isDark ? "text-white/50" : "text-black/45"}`}>Живой предпросмотр</p>
+                <span className={`text-xs ${isDark ? "text-white/45" : "text-black/40"}`}>{draft.content.length} блоков</span>
+              </div>
+              <CustomSectionView section={draft} />
+            </aside>
+          )}
+        </div>
       </div>
     </div>
   )

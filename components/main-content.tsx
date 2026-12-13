@@ -60,18 +60,23 @@ function MainContentInner() {
     return () => window.removeEventListener("customBgUpdated", loadCustomBg)
   }, [])
 
-  // Sync users from Google Sheet on page load (once per mount)
-  // After sync completes, run a full DB refresh so isDefaultPassword / position propagate
+  // Sync the sheet first so account warnings use the latest medical-card value.
   useEffect(() => {
-  const auth = localStorage.getItem("currentUser")
-  if (auth) setShowAccountWarnings(true)
+    const auth = localStorage.getItem("currentUser")
     if (!auth) return
-    fetch("/api/sync-from-sheets")
-      .then(() => {
-        if (refreshCurrentUserRef.current) refreshCurrentUserRef.current()
-      })
-      .catch(() => {})
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+
+    const refreshAfterSheetSync = async () => {
+      try {
+        await fetch("/api/sync-from-sheets", { cache: "no-store" })
+      } catch {
+        // Still refresh from the database if the sheet service is unavailable.
+      }
+      await refreshCurrentUserRef.current?.()
+      setShowAccountWarnings(true)
+    }
+
+    void refreshAfterSheetSync()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Poll global tech mode from Supabase every 10 seconds
@@ -116,7 +121,7 @@ function MainContentInner() {
 
   // Keeps a stable reference to the latest refreshFromDb so handleSectionChange
   // can call it without capturing a stale closure.
-  const refreshCurrentUserRef = useRef<(() => void) | null>(null)
+  const refreshCurrentUserRef = useRef<(() => Promise<void>) | null>(null)
 
   const handleSectionChange = useCallback((section: string) => {
     setActiveSection(section)
@@ -199,11 +204,11 @@ function MainContentInner() {
     }
 
     // Expose a no-arg version so handleSectionChange can trigger it
-    refreshCurrentUserRef.current = () => {
+    refreshCurrentUserRef.current = async () => {
       const latest = localStorage.getItem("currentUser")
       if (latest) {
         try {
-          refreshFromDb(JSON.parse(latest))
+          await refreshFromDb(JSON.parse(latest))
         } catch { }
       }
     }

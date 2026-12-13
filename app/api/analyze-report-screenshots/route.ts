@@ -6,7 +6,7 @@ import { z } from "zod"
 export const dynamic = "force-dynamic"
 export const maxDuration = 120
 
-const MAX_SCREENSHOTS = 3
+const MAX_SCREENSHOTS = 7
 const MAX_FILE_BYTES = 3.5 * 1024 * 1024
 const MAX_TOTAL_BYTES = 3.5 * 1024 * 1024
 const GEMINI_MODEL_ORDER = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"] as const
