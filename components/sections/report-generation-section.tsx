@@ -2131,7 +2131,7 @@ export function ReportGenerationSection() {
   ): { fulfilled: boolean; progress: string; percentage: number } => {
     const entries =
       reportType === "weekly"
-        ? reportData.workEntries
+        ? weeklyWorkEntries
         : reportType === "pto"
           ? ptoReportData.workEntries
           : reportType === "cdud"
