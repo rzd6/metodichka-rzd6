@@ -403,6 +403,9 @@ const getActivityTypesFromRequirement = (requirement: string): string[] => {
   if (normalizedReq.includes("помощь") && normalizedReq.includes("собеседован")) return ["помощь в проведении открытого собеседования"]
   if (normalizedReq.includes("подготовленн") && normalizedReq.includes("мероприяти")) return ["заранее подготовленное мероприятие"]
   if (normalizedReq.includes("rp-мероприяти")) return ["rp-мероприятие для сотрудника"]
+  if (normalizedReq.includes("машинист") && normalizedReq.includes("диспетчер")) {
+    return ["лекция-машинист", "лекция-диспетчер"]
+  }
 
   const activityMappings: { [key: string]: string[] } = {
     "лекция про объекты железной дороги": ["лекция про объекты железной дороги"],
@@ -2192,6 +2195,7 @@ export function ReportGenerationSection() {
 
     const matchingEntries = entries.filter((entry) => {
       const normalizedEntryType = entry.activityType.toLowerCase().trim()
+      const normalizedEntryTitle = entry.title.toLowerCase().trim()
 
       const matches = activityTypes.some((type) => {
         const normalizedType = type.toLowerCase().trim()
@@ -2205,9 +2209,23 @@ export function ReportGenerationSection() {
         if (normalizedType === "лекция") {
           // General lecture should NOT match railway lectures
           const isRailwayLecture = normalizedEntryType.includes("объект") && normalizedEntryType.includes("железн")
+          // General lecture should NOT match Машинист/Диспетчер lectures — those have their own separate criterion
+          const isSpecificLecture =
+            normalizedEntryType.includes("машинист") ||
+            normalizedEntryType.includes("диспетчер") ||
+            normalizedEntryTitle.includes("машинист") ||
+            normalizedEntryTitle.includes("диспетчер")
           const isGeneralLecture =
-            normalizedEntryType === "лекция" || (normalizedEntryType.includes("лекци") && !isRailwayLecture)
+            normalizedEntryType === "лекция" || (normalizedEntryType.includes("лекци") && !isRailwayLecture && !isSpecificLecture)
           return isGeneralLecture
+        }
+
+        // Машинист / Поездной диспетчер lectures — only match their own criterion
+        if (normalizedType === "лекция-машинист") {
+          return normalizedEntryType.includes("лекци") && normalizedEntryTitle.includes("машинист")
+        }
+        if (normalizedType === "лекция-диспетчер") {
+          return normalizedEntryType.includes("лекци") && normalizedEntryTitle.includes("диспетчер")
         }
 
         // Strict matching for specific event types
