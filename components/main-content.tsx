@@ -102,7 +102,7 @@ function MainContentInner() {
 
   // Keeps a stable reference to the latest refreshFromDb so handleSectionChange
   // can call it without capturing a stale closure.
-  const refreshCurrentUserRef = useRef<(() => Promise<void>) | null>(null)
+  const refreshCurrentUserRef = useRef<(() => Promise<boolean>) | null>(null)
 
   const handleSectionChange = useCallback((section: string) => {
     setActiveSection(section)
@@ -131,15 +131,15 @@ function MainContentInner() {
     setUser(userData)
 
     // Verify + refresh from DB in background (does NOT log out on network error)
-    const refreshFromDb = async (currentData: LocalUser) => {
+    const refreshFromDb = async (currentData: LocalUser): Promise<boolean> => {
       // Dev test account lives only in localStorage — skip DB verification entirely
-      if ((currentData as any).isDev === true || currentData.id === "dev-test-account") return
+      if ((currentData as any).isDev === true || currentData.id === "dev-test-account") return true
 
       try {
         const allUsers = await getAllUsers(true)
         // The user directory helper returns an empty list when its request fails.
         // Keep the current session in that case instead of treating it as a deleted account.
-        if (allUsers.length === 0) return
+        if (allUsers.length === 0) return false
 
         const dbUser = allUsers.find((u) => String(u.id) === String(currentData.id))
 
@@ -147,7 +147,7 @@ function MainContentInner() {
           // Account was explicitly deleted — log out
           localStorage.removeItem("currentUser")
           window.location.replace("/login")
-          return
+          return false
         }
 
         if (
@@ -179,31 +179,31 @@ function MainContentInner() {
           setUser(updated)
           window.dispatchEvent(new Event("userDataUpdated"))
         }
+        return true
       } catch {
         // Network error — keep the user logged in, don't do anything
+        return false
       }
     }
 
     // Expose a no-arg version so handleSectionChange can trigger it
     refreshCurrentUserRef.current = async () => {
       const latest = localStorage.getItem("currentUser")
-      if (!latest) return
+      if (!latest) return false
       try {
-        await refreshFromDb(JSON.parse(latest))
-      } catch { }
+        return await refreshFromDb(JSON.parse(latest))
+      } catch {
+        return false
+      }
     }
-
-    void refreshFromDb(userData)
 
     void (async () => {
       try {
         const response = await fetch("/api/sync-from-sheets", { cache: "no-store" })
-        if (response.ok) await refreshCurrentUserRef.current?.()
-        else await refreshFromDb(userData)
+        if (!response.ok) return
+        if (await refreshFromDb(userData)) setShowAccountWarnings(true)
       } catch {
-        await refreshFromDb(userData)
-      } finally {
-        setShowAccountWarnings(true)
+        // Do not show account warnings from stale cached profile data.
       }
     })()
 
@@ -332,8 +332,14 @@ function MainContentInner() {
           const year = isoMatch ? Number(isoMatch[1]) : localMatch ? Number(localMatch[3].length === 2 ? `20${localMatch[3]}` : localMatch[3]) : 0
           const month = Number(isoMatch?.[2] ?? localMatch?.[2] ?? 0)
           const day = Number(isoMatch?.[3] ?? localMatch?.[1] ?? 0)
-          const expiryDate = year && month >= 1 && month <= 12 && day >= 1 && day <= 31
-            ? new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10)
+          const parsedExpiry = year && month >= 1 && month <= 12 && day >= 1 && day <= 31
+            ? new Date(Date.UTC(year, month - 1, day))
+            : null
+          const expiryDate = parsedExpiry &&
+            parsedExpiry.getUTCFullYear() === year &&
+            parsedExpiry.getUTCMonth() === month - 1 &&
+            parsedExpiry.getUTCDate() === day
+            ? parsedExpiry.toISOString().slice(0, 10)
             : null
           const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
           const medicalExpired = Boolean(expiryDate && expiryDate < today)

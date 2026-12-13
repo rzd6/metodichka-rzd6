@@ -803,7 +803,7 @@ export function ReportGenerationSection() {
 
   const MAX_FILE_SIZE = 15 * 1024 * 1024
   const MAX_BATCH_SIZE = 3.5 * 1024 * 1024 // Leave room for multipart/form-data overhead on hosted runtimes
-  const MAX_ANALYSIS_BATCH_FILES = 3
+  const MAX_ANALYSIS_BATCH_FILES = 2
 
   // Helper function to load data from localStorage for specific report types
   const loadReportData = (key: string, setter: React.Dispatch<React.SetStateAction<any>>, preservePosition = false) => {
@@ -1053,13 +1053,20 @@ export function ReportGenerationSection() {
   const optimizeUploadFiles = async (files: File[]): Promise<File[]> => {
     return Promise.all(
       files.map(async (file) => {
-        if (!file.type.startsWith("image/") || file.size <= 700 * 1024) return file
+        if (!file.type.startsWith("image/")) return file
+        const needsFormatConversion = !["image/jpeg", "image/png", "image/webp"].includes(file.type)
+        if (!needsFormatConversion && file.size <= 700 * 1024) return file
         const bitmap = await createImageBitmap(file)
         const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
         const canvas = document.createElement("canvas")
         canvas.width = Math.max(1, Math.round(bitmap.width * scale))
         canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-        canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+        const context = canvas.getContext("2d")
+        if (!context) {
+          bitmap.close()
+          return file
+        }
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
         bitmap.close()
         const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82))
         return blob ? new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), { type: "image/jpeg" }) : file

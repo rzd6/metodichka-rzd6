@@ -189,7 +189,9 @@ export async function POST(request: NextRequest) {
           return await generateText({ model: google(modelId), ...generationOptions })
         } catch (error) {
           const status = getProviderStatus(error)
-          if (status !== 429 && status !== 503) throw error
+          const message = error instanceof Error ? error.message.toLowerCase() : ""
+          const isTooSmallImage = message.includes("at least 32 pixels")
+          if ((status !== 400 && status !== 429 && status !== 503) || isTooSmallImage) throw error
           lastError = error
 
           const nextModel = GEMINI_MODEL_ORDER[index + 1]
