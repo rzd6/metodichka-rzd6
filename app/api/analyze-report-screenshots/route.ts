@@ -33,11 +33,21 @@ const ACTIVITY_TYPES = [
   "Другое",
 ] as const
 
+const capturedTimeSchema = z.preprocess((value) => {
+  if (typeof value !== "string") return null
+  const match = value.trim().match(/(?:^|\D)(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(?:МСК|UTC[+-]?\d{1,2})?)?(?:$|\D)/i)
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  if (hours > 23 || minutes > 59) return null
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`
+}, z.string().regex(/^\d{2}:\d{2}$/).nullable())
+
 const analysisSchema = z.object({
   screenshots: z.array(z.object({
     index: z.number().int().min(0).max(MAX_SCREENSHOTS - 1),
     capturedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
-    capturedTime: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
+    capturedTime: capturedTimeSchema,
     hudTimeVisible: z.boolean(),
     chatTimestampVisible: z.boolean(),
     serverSignatureVisible: z.boolean(),
