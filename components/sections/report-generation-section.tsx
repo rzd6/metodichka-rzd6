@@ -784,7 +784,7 @@ export function ReportGenerationSection() {
         return entries
       }
     },
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: true },
   )
   const ownGlobalWeeklyEntries = (globalWeeklyReports ?? []).filter(
     (entry) => entry.userNickname === currentUser?.nickname,
@@ -2132,16 +2132,22 @@ export function ReportGenerationSection() {
     const entries =
       reportType === "weekly"
         ? weeklyWorkEntries.filter((entry) => {
-            const reportStart = reportData.dateFrom
-            const reportEnd = reportData.dateTo
-            if (!reportStart?.trim() || !reportEnd?.trim()) return true
+            const reportStart = reportData.dateFrom?.trim()
+            const reportEnd = reportData.dateTo?.trim()
+            if (!reportStart || !reportEnd) return true
             const screenshotDates = (entry.screenshotDates ?? [])
               .map((d) => parseReportDate(d))
               .filter((d): d is string => Boolean(d))
-            const hasDateInPeriod = screenshotDates.some((d) => d >= reportStart && d <= reportEnd)
+            // Если есть даты скриншотов — проверяем их
+            if (screenshotDates.length > 0) {
+              return screenshotDates.some((d) => d >= reportStart && d <= reportEnd)
+            }
+            // Если скриншотов нет — проверяем дату загрузки, но не исключаем запись если не распарсилось
             const uploadDate = parseReportDate(entry.uploadedOn ?? entry.uploadDate)
-            const hasUploadInPeriod = Boolean(uploadDate && uploadDate >= reportStart && uploadDate <= reportEnd)
-            return hasDateInPeriod || hasUploadInPeriod
+            if (uploadDate) {
+              return uploadDate >= reportStart && uploadDate <= reportEnd
+            }
+            return true
           })
         : reportType === "pto"
           ? ptoReportData.workEntries
