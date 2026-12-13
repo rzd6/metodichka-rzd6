@@ -2134,7 +2134,7 @@ export function ReportGenerationSection() {
         ? weeklyWorkEntries.filter((entry) => {
             const reportStart = reportData.dateFrom
             const reportEnd = reportData.dateTo
-            if (!reportStart || !reportEnd) return true
+            if (!reportStart?.trim() || !reportEnd?.trim()) return true
             const screenshotDates = (entry.screenshotDates ?? [])
               .map((d) => parseReportDate(d))
               .filter((d): d is string => Boolean(d))
