@@ -2131,7 +2131,18 @@ export function ReportGenerationSection() {
   ): { fulfilled: boolean; progress: string; percentage: number } => {
     const entries =
       reportType === "weekly"
-        ? weeklyWorkEntries
+        ? weeklyWorkEntries.filter((entry) => {
+            const reportStart = reportData.dateFrom
+            const reportEnd = reportData.dateTo
+            if (!reportStart || !reportEnd) return true
+            const screenshotDates = (entry.screenshotDates ?? [])
+              .map((d) => parseReportDate(d))
+              .filter((d): d is string => Boolean(d))
+            const hasDateInPeriod = screenshotDates.some((d) => d >= reportStart && d <= reportEnd)
+            const uploadDate = parseReportDate(entry.uploadedOn ?? entry.uploadDate)
+            const hasUploadInPeriod = Boolean(uploadDate && uploadDate >= reportStart && uploadDate <= reportEnd)
+            return hasDateInPeriod || hasUploadInPeriod
+          })
         : reportType === "pto"
           ? ptoReportData.workEntries
           : reportType === "cdud"
