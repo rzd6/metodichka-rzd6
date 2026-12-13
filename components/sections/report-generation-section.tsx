@@ -1053,20 +1053,13 @@ export function ReportGenerationSection() {
   const optimizeUploadFiles = async (files: File[]): Promise<File[]> => {
     return Promise.all(
       files.map(async (file) => {
-        if (!file.type.startsWith("image/")) return file
-        const needsFormatConversion = !["image/jpeg", "image/png", "image/webp"].includes(file.type)
-        if (!needsFormatConversion && file.size <= 700 * 1024) return file
+        if (!file.type.startsWith("image/") || file.size <= 700 * 1024) return file
         const bitmap = await createImageBitmap(file)
         const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
         const canvas = document.createElement("canvas")
         canvas.width = Math.max(1, Math.round(bitmap.width * scale))
         canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-        const context = canvas.getContext("2d")
-        if (!context) {
-          bitmap.close()
-          return file
-        }
-        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+        canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
         bitmap.close()
         const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82))
         return blob ? new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), { type: "image/jpeg" }) : file
@@ -1579,7 +1572,15 @@ export function ReportGenerationSection() {
 
 
         switch (target) {
-          case "weekly": {
+          case "weekly":
+            setReportData((prev) => {
+              const updated = {
+                ...prev,
+                workEntries: [...prev.workEntries, newEntry],
+              }
+              return updated
+            })
+
             const globalEntry: GlobalWorkEntry = {
               ...newEntry,
               userNickname: currentUser?.nickname || nickname || "Unknown",
@@ -1595,10 +1596,8 @@ export function ReportGenerationSection() {
             })
             const savedResult = await savedResponse.json()
             if (!savedResponse.ok) throw new Error(savedResult.error || "Не удалось сохранить общую запись")
-            setReportData((prev) => ({ ...prev, workEntries: [...prev.workEntries, newEntry] }))
             await refreshGlobalWeeklyReports()
             break
-          }
           case "pto":
             setPTOReportData((prev) => {
               const updated = {
@@ -1697,19 +1696,6 @@ export function ReportGenerationSection() {
       if (!response.ok) {
         toast({ title: "Не удалось удалить", description: result.error || "Попробуйте ещё раз", variant: "destructive" })
         return
-      }
-      await refreshGlobalWeeklyReports(
-        (entries) => (entries ?? []).filter((entry) => entry.id !== entryId),
-        { revalidate: false },
-      )
-      try {
-        const storedReport = JSON.parse(localStorage.getItem("reportData") || "{}")
-        if (Array.isArray(storedReport.workEntries)) {
-          storedReport.workEntries = storedReport.workEntries.filter((entry: WorkEntry) => entry.id !== entryId)
-          localStorage.setItem("reportData", JSON.stringify(storedReport))
-        }
-      } catch {
-        // The live state still removes the entry below if old local data is malformed.
       }
       await refreshGlobalWeeklyReports()
     }

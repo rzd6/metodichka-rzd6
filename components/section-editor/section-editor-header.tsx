@@ -98,7 +98,7 @@ export function SectionEditorHeader({
   const hoverBg = isDark ? "hover:bg-white/5" : "hover:bg-black/5"
 
   return (
-    <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5">
+    <div className="flex items-center gap-3 px-5 py-3">
       {/* Icon picker */}
       <div className="relative">
         <button
