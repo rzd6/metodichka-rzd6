@@ -2203,8 +2203,16 @@ export function ReportGenerationSection() {
           ),
         )
       : undefined
+    const isConjunctiveSpecialLectureRequirement = specialLectureRequirement
+      ? specialLectureRequirement.toLowerCase().includes("машинист") &&
+        specialLectureRequirement.toLowerCase().includes("диспетчер") &&
+        /\sи\s/.test(specialLectureRequirement.toLowerCase()) &&
+        !specialLectureRequirement.toLowerCase().includes("или") &&
+        !specialLectureRequirement.includes("/")
+      : false
     const reservedSpecialLectureCount = specialLectureRequirement
-      ? Math.max(1, extractNumberFromRequirement(specialLectureRequirement))
+      ? Math.max(1, extractNumberFromRequirement(specialLectureRequirement)) *
+        (isConjunctiveSpecialLectureRequirement ? 2 : 1)
       : 0
     const excessSpecialLectureEntryIds = new Set(
       entries
