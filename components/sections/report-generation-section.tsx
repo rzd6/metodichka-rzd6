@@ -3470,21 +3470,14 @@ export function ReportGenerationSection() {
                       value={entry.id}
                       className={`border-2 rounded-xl overflow-hidden ${theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"}`}
                     >
-                      <AccordionTrigger className="px-4 py-3 gap-4 hover:no-underline [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 [&>svg]:text-white [&>svg]:opacity-100">
-                        <div className="flex items-center justify-between w-full pr-4">
-                          <div className="flex items-center gap-3">
-                            <div
-                              className="p-2 rounded-lg"
-                              style={{
-                                backgroundColor: getTieColor() + "20",
-                              }}
-                            >
+                      <div className="flex items-center gap-2 px-4">
+                        <AccordionTrigger className="min-w-0 flex-1 gap-4 py-3 hover:no-underline [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 [&>svg]:text-white [&>svg]:opacity-100">
+                          <div className="flex min-w-0 items-center gap-3 text-left">
+                            <div className="p-2 rounded-lg" style={{ backgroundColor: getTieColor() + "20" }}>
                               <FileIcon className="w-4 h-4" style={{ color: getTieColor() }} />
                             </div>
-                            <div className="text-left">
-                              <span
-                                className={`font-semibold block ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}
-                              >
+                            <div className="min-w-0">
+                              <span className={`font-semibold block ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
                                 {index + 1}. {entry.title}
                               </span>
                               <span className={`text-sm ${theme.mode === "dark" ? "text-white/60" : "text-gray-600"}`}>
@@ -3492,19 +3485,11 @@ export function ReportGenerationSection() {
                               </span>
                             </div>
                           </div>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              removeEntry(entry.id, "pto")
-                            }}
-                            className="hover:bg-destructive/10 hover:text-destructive"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      </AccordionTrigger>
+                        </AccordionTrigger>
+                        <Button type="button" variant="ghost" size="sm" aria-label={`Удалить запись «${entry.title}»`} onClick={() => removeEntry(entry.id, "pto")} className="shrink-0 hover:bg-destructive/10 hover:text-destructive">
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
                       <AccordionContent className="px-4 pb-4">
                         <div className="space-y-3">
                           <div
@@ -3747,21 +3732,14 @@ export function ReportGenerationSection() {
                       value={entry.id}
                       className={`border-2 rounded-xl overflow-hidden ${theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"}`}
                     >
-                      <AccordionTrigger className="px-4 py-3 gap-4 hover:no-underline [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 [&>svg]:text-white [&>svg]:opacity-100">
-                        <div className="flex items-center justify-between w-full pr-4">
-                          <div className="flex items-center gap-3">
-                            <div
-                              className="p-2 rounded-lg"
-                              style={{
-                                backgroundColor: getTieColor() + "20",
-                              }}
-                            >
+                      <div className="flex items-center gap-2 px-4">
+                        <AccordionTrigger className="min-w-0 flex-1 gap-4 py-3 hover:no-underline [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 [&>svg]:text-white [&>svg]:opacity-100">
+                          <div className="flex min-w-0 items-center gap-3 text-left">
+                            <div className="p-2 rounded-lg" style={{ backgroundColor: getTieColor() + "20" }}>
                               <FileIcon className="w-4 h-4" style={{ color: getTieColor() }} />
                             </div>
-                            <div className="text-left">
-                              <span
-                                className={`font-semibold block ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}
-                              >
+                            <div className="min-w-0">
+                              <span className={`font-semibold block ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
                                 {index + 1}. {entry.title}
                               </span>
                               <span className={`text-sm ${theme.mode === "dark" ? "text-white/60" : "text-gray-600"}`}>
@@ -3769,19 +3747,11 @@ export function ReportGenerationSection() {
                               </span>
                             </div>
                           </div>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              removeEntry(entry.id, "cdud")
-                            }}
-                            className="hover:bg-destructive/10 hover:text-destructive"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      </AccordionTrigger>
+                        </AccordionTrigger>
+                        <Button type="button" variant="ghost" size="sm" aria-label={`Удалить запись «${entry.title}»`} onClick={() => removeEntry(entry.id, "cdud")} className="shrink-0 hover:bg-destructive/10 hover:text-destructive">
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
                       <AccordionContent className="px-4 pb-4">
                         <div className="space-y-3">
                           <div
@@ -4012,21 +3982,14 @@ export function ReportGenerationSection() {
                       value={entry.id}
                       className={`border-2 rounded-xl overflow-hidden ${theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"}`}
                     >
-                      <AccordionTrigger className="px-4 py-3 gap-4 hover:no-underline [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 [&>svg]:text-white [&>svg]:opacity-100">
-                        <div className="flex items-center justify-between w-full pr-4">
-                          <div className="flex items-center gap-3">
-                            <div
-                              className="p-2 rounded-lg"
-                              style={{
-                                backgroundColor: getTieColor() + "20",
-                              }}
-                            >
+                      <div className="flex items-center gap-2 px-4">
+                        <AccordionTrigger className="min-w-0 flex-1 gap-4 py-3 hover:no-underline [&>svg]:h-5 [&>svg]:w-5 [&>svg]:shrink-0 [&>svg]:text-white [&>svg]:opacity-100">
+                          <div className="flex min-w-0 items-center gap-3 text-left">
+                            <div className="p-2 rounded-lg" style={{ backgroundColor: getTieColor() + "20" }}>
                               <FileIcon className="w-4 h-4" style={{ color: getTieColor() }} />
                             </div>
-                            <div className="text-left">
-                              <span
-                                className={`font-semibold block ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}
-                              >
+                            <div className="min-w-0">
+                              <span className={`font-semibold block ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
                                 {index + 1}. {entry.title}
                               </span>
                               <span className={`text-sm ${theme.mode === "dark" ? "text-white/60" : "text-gray-600"}`}>
@@ -4034,19 +3997,11 @@ export function ReportGenerationSection() {
                               </span>
                             </div>
                           </div>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              removeEntry(entry.id, "warning")
-                            }}
-                            className="hover:bg-destructive/10 hover:text-destructive"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      </AccordionTrigger>
+                        </AccordionTrigger>
+                        <Button type="button" variant="ghost" size="sm" aria-label={`Удалить запись «${entry.title}»`} onClick={() => removeEntry(entry.id, "warning")} className="shrink-0 hover:bg-destructive/10 hover:text-destructive">
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
                       <AccordionContent className="px-4 pb-4">
                         <div className="space-y-3">
                           <div
