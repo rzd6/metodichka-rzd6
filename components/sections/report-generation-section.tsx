@@ -2203,8 +2203,16 @@ export function ReportGenerationSection() {
           ),
         )
       : undefined
+    const isConjunctiveSpecialLectureRequirement = specialLectureRequirement
+      ? specialLectureRequirement.toLowerCase().includes("машинист") &&
+        specialLectureRequirement.toLowerCase().includes("диспетчер") &&
+        /\sи\s/.test(specialLectureRequirement.toLowerCase()) &&
+        !specialLectureRequirement.toLowerCase().includes("или") &&
+        !specialLectureRequirement.includes("/")
+      : false
     const reservedSpecialLectureCount = specialLectureRequirement
-      ? Math.max(1, extractNumberFromRequirement(specialLectureRequirement))
+      ? Math.max(1, extractNumberFromRequirement(specialLectureRequirement)) *
+        (isConjunctiveSpecialLectureRequirement ? 2 : 1)
       : 0
     const excessSpecialLectureEntryIds = new Set(
       entries
@@ -2284,13 +2292,39 @@ export function ReportGenerationSection() {
     const isSpecialLectureCriterion = activityTypes.some(
       (type) => type === "лекция-машинист" || type === "лекция-диспетчер",
     )
-    const matchingCount = isSpecialLectureCriterion
-      ? Math.min(matchingEntries.length, requiredCount)
-      : matchingEntries.length
+    const isConjunctiveSpecialLectureCriterion =
+      isSpecialLectureCriterion &&
+      requirement.toLowerCase().includes("машинист") &&
+      requirement.toLowerCase().includes("диспетчер") &&
+      /\sи\s/.test(requirement.toLowerCase()) &&
+      !requirement.toLowerCase().includes("или") &&
+      !requirement.includes("/")
+    const specialLectureCounts = isConjunctiveSpecialLectureCriterion
+      ? activityTypes.map((type) =>
+          entries.filter((entry) => {
+            const normalizedEntryType = entry.activityType.toLowerCase().trim()
+            const normalizedEntryTitle = entry.title.toLowerCase().trim()
+            const lectureMatches = normalizedEntryType.includes("лекци")
+            return type === "лекция-машинист"
+              ? lectureMatches && normalizedEntryTitle.includes("машинист")
+              : lectureMatches && normalizedEntryTitle.includes("диспетчер")
+          }).length,
+        )
+      : []
+    const matchingCount = isConjunctiveSpecialLectureCriterion
+      ? specialLectureCounts.reduce((total, count) => total + Math.min(count, requiredCount), 0)
+      : isSpecialLectureCriterion
+        ? Math.min(matchingEntries.length, requiredCount)
+        : matchingEntries.length
+    const totalRequiredCount = isConjunctiveSpecialLectureCriterion
+      ? requiredCount * activityTypes.length
+      : requiredCount
 
-    const fulfilled = matchingCount >= requiredCount
-    const percentage = requiredCount > 0 ? Math.min((matchingCount / requiredCount) * 100, 100) : 0
-    const progress = `${matchingCount}/${requiredCount}`
+    const fulfilled = isConjunctiveSpecialLectureCriterion
+      ? specialLectureCounts.every((count) => count >= requiredCount)
+      : matchingCount >= requiredCount
+    const percentage = totalRequiredCount > 0 ? Math.min((matchingCount / totalRequiredCount) * 100, 100) : 0
+    const progress = `${matchingCount}/${totalRequiredCount}`
 
 
     return {

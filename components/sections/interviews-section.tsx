@@ -53,6 +53,10 @@ export function InterviewsSection() {
   )
 
   const formatLine = (text: string) => formatReportText(text, getUserReportPrefs())
+  const interviews = (contentOverride?.main ?? contentData.interviews).filter((interview: any) => {
+    const title = String(interview.title ?? "").toLowerCase()
+    return interview.id !== "interview6" && !(title.includes("медицин") && title.includes("карт"))
+  })
 
   const copyToClipboard = (text: string, id: string) => {
     clipboardCopy(formatLine(text))
@@ -148,7 +152,7 @@ export function InterviewsSection() {
             </div>
 
       <Accordion type="single" collapsible className="flex flex-col gap-4" aria-label="Этапы собеседования">
-        {(contentOverride?.main ?? contentData.interviews).map((interview: any, index: number) => (
+        {interviews.map((interview: any, index: number) => (
           <AccordionItem
             key={interview.id}
             value={interview.id}
