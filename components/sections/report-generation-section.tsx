@@ -367,8 +367,9 @@ const getPremiumPerActivity = (activityType: string, title: string, acceptedCoun
   const normalized = `${activityType} ${title}`.toLowerCase()
   if (normalized.includes("помощь в проведении открытого собеседования")) return { amount: 20_000, label: "помощь в открытом собеседовании" }
   if (normalized.includes("индивидуальное собеседование")) return { amount: 20_000, label: "индивидуальное собеседование" }
-  if (normalized.includes("открытое собеседование")) return { amount: 50_000 + Math.max(0, acceptedCount) * 10_000, label: "открытое собеседование" }
+  if (normalized.includes("открыт") && normalized.includes("собеседован")) return { amount: 50_000 + Math.max(0, acceptedCount) * 10_000, label: "открытое собеседование" }
   if (normalized.includes("межфракцион")) return { amount: 40_000, label: "межфракционное мероприятие" }
+  if (normalized.includes("глобальн") && normalized.includes("мероприяти")) return { amount: 100_000, label: "глобальное мероприятие со сценарием" }
   if (normalized.includes("заранее подготовленное мероприятие")) return { amount: 30_000, label: "подготовленное мероприятие" }
   if (normalized.includes("сопровожд") || normalized.includes("рейс с диспетчером")) return { amount: 10_000, label: "сопровождение рейса (ДНЦ)" }
   if (normalized.includes("автономн") || normalized.includes("выполнение рейса")) return { amount: 10_000, label: "выполнение рейса (ТЧМ)" }
@@ -453,7 +454,7 @@ const getActivityTypesFromRequirement = (requirement: string): string[] => {
       possibleMatches.push("выездное мероприятие")
     } else if (normalizedReq.includes("лекци")) {
       possibleMatches.push("лекция")
-    } else if (normalizedReq.includes("тренировк")) {
+    } else if (normalizedReq.includes("трениров")) {
       possibleMatches.push("тренировка")
     } else if (normalizedReq.includes("собрани")) {
       possibleMatches.push("присутствие на еженедельном собрании")
@@ -2176,7 +2177,9 @@ export function ReportGenerationSection() {
     }
 
     // Split by "/" to handle alternative requirements
-    const requirementParts = requirement.split("/").map((part) => part.trim())
+    const requirementParts = requirement.toLowerCase().includes("младшего/среднего")
+      ? [requirement.trim()]
+      : requirement.split("/").map((part) => part.trim())
 
     // Get activity types that could match this requirement
     const activityTypes = getActivityTypesFromRequirement(requirement)
@@ -2192,6 +2195,27 @@ export function ReportGenerationSection() {
       requiredCount = extractNumberFromRequirement(requirement)
     }
 
+
+    const specialLectureRequirement = reportType === "weekly"
+      ? getRequirementsForCurrentReport()?.find((candidate) =>
+          getActivityTypesFromRequirement(candidate).some((type) =>
+            type === "лекция-машинист" || type === "лекция-диспетчер",
+          ),
+        )
+      : undefined
+    const reservedSpecialLectureCount = specialLectureRequirement
+      ? Math.max(1, extractNumberFromRequirement(specialLectureRequirement))
+      : 0
+    const excessSpecialLectureEntryIds = new Set(
+      entries
+        .filter((entry) => {
+          const type = entry.activityType.toLowerCase().trim()
+          const title = entry.title.toLowerCase().trim()
+          return type.includes("лекци") && (title.includes("машинист") || title.includes("диспетчер"))
+        })
+        .slice(reservedSpecialLectureCount)
+        .map((entry) => entry.id),
+    )
 
     const matchingEntries = entries.filter((entry) => {
       const normalizedEntryType = entry.activityType.toLowerCase().trim()
@@ -2216,8 +2240,9 @@ export function ReportGenerationSection() {
             normalizedEntryTitle.includes("машинист") ||
             normalizedEntryTitle.includes("диспетчер")
           const isGeneralLecture =
-            normalizedEntryType === "лекция" || (normalizedEntryType.includes("лекци") && !isRailwayLecture && !isSpecificLecture)
-          return isGeneralLecture
+            (normalizedEntryType === "лекция" && !isSpecificLecture) ||
+            (normalizedEntryType.includes("лекци") && !isRailwayLecture && !isSpecificLecture)
+          return isGeneralLecture || (isSpecificLecture && excessSpecialLectureEntryIds.has(entry.id))
         }
 
         // Машинист / Поездной диспетчер lectures — only match their own criterion
@@ -2256,7 +2281,12 @@ export function ReportGenerationSection() {
       return matches
     })
 
-    const matchingCount = matchingEntries.length
+    const isSpecialLectureCriterion = activityTypes.some(
+      (type) => type === "лекция-машинист" || type === "лекция-диспетчер",
+    )
+    const matchingCount = isSpecialLectureCriterion
+      ? Math.min(matchingEntries.length, requiredCount)
+      : matchingEntries.length
 
     const fulfilled = matchingCount >= requiredCount
     const percentage = requiredCount > 0 ? Math.min((matchingCount / requiredCount) * 100, 100) : 0
@@ -2342,7 +2372,7 @@ export function ReportGenerationSection() {
     // Helper to determine current entries for the selected report type
     const currentEntries =
       reportType === "weekly"
-        ? reportData.workEntries
+        ? weeklyWorkEntries
         : reportType === "pto"
           ? ptoReportData.workEntries
           : reportType === "cdud"
@@ -4902,7 +4932,7 @@ export function ReportGenerationSection() {
                     {isUploadingAnalyzedGroups ? "Загружаю группы…" : `Разложить и загрузить все группы (${screenshotAnalysis.groups.length})`}
                   </Button>
                 )}
-                <p className="text-xs text-muted-foreground">Выбирайте или исключайте ��аждую активность прямо в её карточке. Неполные группы и дежурства с интервалом менее 10 минут загрузить нельзя.</p>
+                <p className="text-xs text-muted-foreground">Выбирайте или исключайте каждую активность прямо в её карточке. Неполные группы и дежурства с интервалом менее 10 минут загрузить нельзя.</p>
               </section>
             )}
             {currentUploadTarget === "weekly" && pendingFiles.some((file) => file.type.startsWith("image/")) && !screenshotAnalysis ? (
