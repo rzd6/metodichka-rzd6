@@ -161,10 +161,29 @@ function extractTopicDate(html: string): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString().slice(0, 10)
 }
 
+async function authorizeCredentials(username: unknown, password: unknown) {
+  if (typeof username !== "string" || !username.trim() || typeof password !== "string" || !password || password.length > 200) {
+    return null
+  }
+  const { data, error } = await getSupabaseServer()
+    .from("users")
+    .select("id, username, position, secondary_role")
+    .eq("username", username.trim())
+    .eq("password", password)
+    .maybeSingle()
+  if (error) throw error
+  if (!data) return null
+  const role = normalizeStoredRole(String(data.position ?? ""))
+  const assignedRoles = getAssignedRoles(role, data.secondary_role ? String(data.secondary_role) : undefined)
+  const techAdmin = assignedRoles.includes("Тех. Администратор")
+  if (!assignedRoles.includes("Руководство") && !assignedRoles.includes("Администратор") && !techAdmin) return null
+  return { id: String(data.id), nickname: String(data.username ?? "Руководитель"), isTechAdmin: techAdmin }
+}
+
 async function authorize(reviewerId: string | null) {
   if (!reviewerId || reviewerId.length > 100) return null
   if (process.env.NODE_ENV !== "production" && isDevAccount({ id: reviewerId })) {
-    return { id: reviewerId, nickname: DEV_LOGIN }
+    return { id: reviewerId, nickname: DEV_LOGIN, isTechAdmin: false }
   }
   const { data, error } = await getSupabaseServer()
     .from("users")
@@ -177,7 +196,7 @@ async function authorize(reviewerId: string | null) {
   const assignedRoles = getAssignedRoles(role, data.secondary_role ? String(data.secondary_role) : undefined)
   const techAdmin = assignedRoles.includes("Тех. Администратор")
   if (!assignedRoles.includes("Руководство") && !assignedRoles.includes("Администратор") && !techAdmin) return null
-  return { id: String(data.id), nickname: String(data.username ?? "Руководитель") }
+  return { id: String(data.id), nickname: String(data.username ?? "Руководитель"), isTechAdmin: techAdmin }
 }
 
 function responseError(error: unknown, status = 400) {
@@ -381,8 +400,8 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     const body = await request.json()
-    const reviewer = await authorize(typeof body.reviewerId === "string" ? body.reviewerId : null)
-    if (!reviewer) return responseError(new Error("Доступ только для руководства"), 403)
+    const reviewer = await authorizeCredentials(body.username, body.password)
+    if (!reviewer) return responseError(new Error("Подтвердите учетную запись руководителя"), 403)
     const id = typeof body.id === "string" ? body.id : ""
     if (!/^[\da-f-]{36}$/i.test(id)) return responseError(new Error("Некорректный идентификатор проверки"), 400)
 
@@ -394,7 +413,9 @@ export async function DELETE(request: NextRequest) {
 
     let review: { reviewerId?: string }
     try { review = JSON.parse(data.value) } catch { return responseError(new Error("Не удалось прочитать запись проверки"), 500) }
-    if (review.reviewerId !== reviewer.id) return responseError(new Error("Удалять можно только созданные вами проверки"), 403)
+    if (review.reviewerId !== reviewer.id && !reviewer.isTechAdmin) {
+      return responseError(new Error("Удалять чужие проверки может только тех. администратор"), 403)
+    }
 
     const { error: deleteError } = await supabase.from("app_settings").delete().eq("key", key)
     if (deleteError) throw deleteError
