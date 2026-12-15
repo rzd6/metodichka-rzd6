@@ -3,8 +3,7 @@ import { google } from "googleapis"
 import { GoogleAuth } from "google-auth-library"
 import { getSupabaseServer } from "@/lib/supabase-server"
 import { getAssignedRoles, getLegacySecondaryRole, normalizeStoredRole, type UserRole } from "@/data/roles"
-
-const SPREADSHEET_ID = "1CnTpA7Xj7T5Tsofw_oq9S9FldU_AnOd_oiGMLPigEEg"
+import { EMPLOYEE_SPREADSHEET_ID, EMPLOYEE_SHEET_NAME } from "@/lib/employee-sheet"
 const DEV_NICKNAME = "v0_dev_rzd"
 const SERVICE_ACCOUNT_EMAIL = "rzd6-metodichka@rzd-metodichka.iam.gserviceaccount.com"
 
@@ -102,6 +101,8 @@ const ROLE_RANK: Record<string, number> = {
   "ЦдУД": 5,
   "ПТО": 3,
 }
+
+const SHEET_MANAGED_ROLES = new Set<UserRole>(["ПТО", "ЦдУД", "Старший Состав", "Заместитель", "Руководство"])
 
 // ─── VK extraction ────────────────────────────────────────────────────────────
 
@@ -307,10 +308,9 @@ export async function GET() {
     for (let attempt = 0; ; attempt++) {
       try {
         response = await sheetsApi.spreadsheets.get({
-          spreadsheetId: SPREADSHEET_ID,
+          spreadsheetId: EMPLOYEE_SPREADSHEET_ID,
           includeGridData: true,
-          // Request only the first sheet, columns A-P, all rows
-          ranges: ["A:P"],
+          ranges: [`'${EMPLOYEE_SHEET_NAME}'!A:P`],
           fields: "sheets(data(rowData(values(formattedValue,userEnteredValue,hyperlink))))",
         })
         break
@@ -342,15 +342,19 @@ export async function GET() {
     if (usersError) throw usersError
     console.log("[sync-from-sheets] db users count:", dbUsers.length)
 
-    // Index by nickname (username column in DB)
-    const dbByNickname = new Map<string, { id: string; position: string | null; secondary_role: string | null; position_title: string | null; medical_card: string | null; absent_since: string | null; vk_id: string | null }>()
-    for (const u of dbUsers) dbByNickname.set(u.username, u)
+    const dbByNickname = new Map<string, (typeof dbUsers)[number]>()
+    const dbByVkId = new Map<string, (typeof dbUsers)[number]>()
+    for (const user of dbUsers) {
+      dbByNickname.set(user.username, user)
+      if (user.vk_id) dbByVkId.set(String(user.vk_id), user)
+    }
 
+    const matchedDbUserIds = new Set<string>()
     const sheetNicknames = new Set(sheetEmployees.map((e) => e.nickname))
     const stats = { created: 0, updated: 0, deleted: 0, skipped: 0 }
 
     for (const emp of sheetEmployees) {
-      const existing = dbByNickname.get(emp.nickname)
+      const existing = dbByNickname.get(emp.nickname) ?? (emp.vkId ? dbByVkId.get(emp.vkId) : undefined)
 
       if (!existing) {
         // ── New account ──────────────────────────────────────────────────────
@@ -364,78 +368,56 @@ export async function GET() {
           await logSyncAction(db, "add", { id: newId, nickname: emp.nickname }, null, emp.position)
         }
       } else {
-        // ── Existing account ─────────────────────────────────────────────────
-        // The sheet controls the employee role and position, while the technical
-        // administrator assignment is preserved as a separate full-access role.
+        matchedDbUserIds.add(existing.id)
         const existingRoles = getAssignedRoles(
           normalizeStoredRole(String(existing.position ?? "")),
           existing.secondary_role ?? undefined,
         )
         const isTechAdmin = existingRoles.includes("Тех. Администратор") || existing.position_title === "Тех. Администратор"
+        const preservedRoles = existingRoles.filter((role) => !SHEET_MANAGED_ROLES.has(role))
+        if (isTechAdmin && !preservedRoles.includes("Тех. Администратор")) {
+          preservedRoles.push("Тех. Администратор")
+        }
+        const assignedRoles = [...new Set([...preservedRoles, emp.role])]
 
-        // Update role, rank, position_title.
-        // VK: only set if the sheet has a value AND the DB currently has none.
-        // Password is NEVER touched for existing accounts.
+        // Таблица является источником истины для принадлежащих ей ролей;
+        // все остальные роли (включая техадмина) сохраняются отдельно.
         const oldLabel = existing.position_title || existing.position || null
         const newLabel = emp.position || emp.role
-
-        const storedRoles = (() => {
-          try {
-            const parsed = JSON.parse(existing.secondary_role ?? "null")
-            return Array.isArray(parsed?.roles) ? parsed.roles : null
-          } catch {
-            return null
-          }
-        })()
-        const hasExplicitRoleAssignments = Boolean(storedRoles?.length)
-        const updatePayload: any = {
-          ...(isTechAdmin
-            ? {
-                position: emp.role,
-                rank: emp.rank,
-                secondary_role: JSON.stringify({
-                  version: 1,
-                  roles: [...new Set([
-                    ...(storedRoles ?? existingRoles).filter((role: UserRole) => role !== "Тех. Администратор" && role !== normalizeStoredRole(String(existing.position ?? ""))),
-                    emp.role,
-                    "Тех. Администратор",
-                  ])],
-                  secondaryRole: getLegacySecondaryRole(existing.secondary_role ?? undefined) ?? null,
-                }),
-              }
-            : hasExplicitRoleAssignments
-              ? {}
-              : { position: emp.role, rank: emp.rank }),
+        const updatePayload: Record<string, unknown> = {
+          position: emp.role,
+          rank: emp.rank,
+          secondary_role: JSON.stringify({
+            version: 1,
+            roles: assignedRoles,
+            secondaryRole: getLegacySecondaryRole(existing.secondary_role ?? undefined) ?? null,
+          }),
           position_title: emp.position,
           medical_card: emp.medicalCard || null,
           updated_at: new Date().toISOString(),
         }
-        const profileDataChanged = isTechAdmin
-          ? existing.position !== emp.role || existing.position_title !== emp.position || existing.medical_card !== (emp.medicalCard || null)
-          : (!hasExplicitRoleAssignments && existing.position !== emp.role) || existing.position_title !== emp.position || existing.medical_card !== (emp.medicalCard || null)
-        if (profileDataChanged) updatePayload.vk_avatar = null
         if (emp.vkId && emp.vkId !== existing.vk_id) {
           updatePayload.vk_id = emp.vkId
+          updatePayload.vk_avatar = null
+        }
+        if (existing.position !== emp.role || existing.position_title !== emp.position || existing.medical_card !== (emp.medicalCard || null)) {
           updatePayload.vk_avatar = null
         }
         const { error: updateError } = await db.from("users").update(updatePayload).eq("id", existing.id)
         if (updateError) throw updateError
         stats.updated++
 
-        // Only log an entry to the staff log when the position/role actually changed
         if (oldLabel !== newLabel) {
           await logSyncAction(db, "role_change", { id: existing.id, nickname: emp.nickname }, oldLabel, newLabel)
         }
       }
     }
 
-    // Only these roles are owned by Google Sheets. Other account roles must survive
-    // when a person is removed from the spreadsheet.
-    const SHEET_MANAGED_ROLES = new Set<UserRole>(["ПТО", "ЦдУД", "Старший Состав", "Заместитель", "Руководство"])
+    // These sheet-managed roles are revoked after the existing absence grace period.
     const THREE_MINUTES_MS = 3 * 60 * 1000
 
     for (const [nickname, dbUser] of dbByNickname.entries()) {
-      if (nickname === DEV_NICKNAME) continue
+      if (nickname === DEV_NICKNAME || matchedDbUserIds.has(dbUser.id)) continue
       if (getAssignedRoles(normalizeStoredRole(String(dbUser.position ?? "")), dbUser.secondary_role ?? undefined).includes("Тех. Администратор") || dbUser.position_title === "Тех. Администратор") continue
 
       if (!sheetNicknames.has(nickname)) {
