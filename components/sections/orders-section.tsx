@@ -151,10 +151,13 @@ export function OrdersSection() {
     const accountMarkup = selectedAccount && profileUrl
       ? `[${profileUrl}|${safeMarkupText(selectedAccount.username)}]`
       : "Nick_Name"
+    const warnings = safeMarkupText(selectedSheetEmployee?.warnings || "") || "0"
+    const reprimands = safeMarkupText(selectedSheetEmployee?.reprimands || "") || "0"
 
     return template
       .replace(/\[Должность\s*\|\s*Имя Фамилия\]/gi, `[${position} | ${safeName}]`)
       .replaceAll("Nick_Name", accountMarkup)
+      .replaceAll("П: 0/5 В: 0/3", `П: ${warnings}/5 В: ${reprimands}/3`)
   }
 
   const copyToClipboard = (text: string, id: string) => {
