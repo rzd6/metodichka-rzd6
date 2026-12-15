@@ -365,11 +365,13 @@ export async function GET() {
         }
       } else {
         // ── Existing account ─────────────────────────────────────────────────
-        // Skip Тех. Администратор — never overwrite their data from the sheet
-        if (getAssignedRoles(normalizeStoredRole(String(existing.position ?? "")), existing.secondary_role ?? undefined).includes("Тех. Администратор") || existing.position_title === "Тех. Администратор") {
-          stats.skipped++
-          continue
-        }
+        // The sheet controls the employee role and position, while the technical
+        // administrator assignment is preserved as a separate full-access role.
+        const existingRoles = getAssignedRoles(
+          normalizeStoredRole(String(existing.position ?? "")),
+          existing.secondary_role ?? undefined,
+        )
+        const isTechAdmin = existingRoles.includes("Тех. Администратор") || existing.position_title === "Тех. Администратор"
 
         // Update role, rank, position_title.
         // VK: only set if the sheet has a value AND the DB currently has none.
@@ -387,12 +389,30 @@ export async function GET() {
         })()
         const hasExplicitRoleAssignments = Boolean(storedRoles?.length)
         const updatePayload: any = {
-          ...(hasExplicitRoleAssignments ? {} : { position: emp.role, rank: emp.rank }),
+          ...(isTechAdmin
+            ? {
+                position: emp.role,
+                rank: emp.rank,
+                secondary_role: JSON.stringify({
+                  version: 1,
+                  roles: [...new Set([
+                    ...(storedRoles ?? existingRoles).filter((role: UserRole) => role !== "Тех. Администратор" && role !== normalizeStoredRole(String(existing.position ?? ""))),
+                    emp.role,
+                    "Тех. Администратор",
+                  ])],
+                  secondaryRole: getLegacySecondaryRole(existing.secondary_role ?? undefined) ?? null,
+                }),
+              }
+            : hasExplicitRoleAssignments
+              ? {}
+              : { position: emp.role, rank: emp.rank }),
           position_title: emp.position,
           medical_card: emp.medicalCard || null,
           updated_at: new Date().toISOString(),
         }
-        const profileDataChanged = (!hasExplicitRoleAssignments && existing.position !== emp.role) || existing.position_title !== emp.position || existing.medical_card !== (emp.medicalCard || null)
+        const profileDataChanged = isTechAdmin
+          ? existing.position !== emp.role || existing.position_title !== emp.position || existing.medical_card !== (emp.medicalCard || null)
+          : (!hasExplicitRoleAssignments && existing.position !== emp.role) || existing.position_title !== emp.position || existing.medical_card !== (emp.medicalCard || null)
         if (profileDataChanged) updatePayload.vk_avatar = null
         if (emp.vkId && emp.vkId !== existing.vk_id) {
           updatePayload.vk_id = emp.vkId
