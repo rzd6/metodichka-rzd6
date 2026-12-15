@@ -1428,7 +1428,7 @@ export function ReportGenerationSection() {
     if (!screenshotAnalysis || isUploading || isUploadingAnalyzedGroups || uploadingScreenshotGroupId) return
     const existingEntry = findIncompleteWeeklyEntry(group.activityType, group.activityTitle, screenshotAnalysis.week, group.screenshots.length)
     if (!isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots) && !existingEntry) {
-      toast({ title: "Активность пока неполная", description: `Для этой активности нужно ${getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)?.label ?? "больше доказательств"}. Добавьте недостающие скриншоты перед загрузкой.`, variant: "destructive" })
+      toast({ title: "Активность пока неполная", description: `Для этой активности нужно ${getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)?.label ?? "больше доказательств"}. Добавьте недостающие скриншоты пер��д загрузкой.`, variant: "destructive" })
       return
     }
     setUploadingScreenshotGroupId(group.id)
@@ -2228,60 +2228,48 @@ export function ReportGenerationSection() {
     const matchingEntries = entries.filter((entry) => {
       const normalizedEntryType = entry.activityType.toLowerCase().trim()
       const normalizedEntryTitle = entry.title.toLowerCase().trim()
+      const normalizedEntryText = `${normalizedEntryType} ${normalizedEntryTitle}`
+        .replace(/ё/g, "е")
+        .replace(/[–—-]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
 
       const matches = activityTypes.some((type) => {
-        const normalizedType = type.toLowerCase().trim()
+        const normalizedType = type.toLowerCase().trim().replace(/ё/g, "е")
 
         // Strict matching for railway lectures vs general lectures
         if (normalizedType === "лекция про объекты железной дороги") {
-          // Entry must explicitly be about railway objects
-          return normalizedEntryType.includes("объект") && normalizedEntryType.includes("железн")
+          return normalizedEntryText.includes("объект") && normalizedEntryText.includes("железн")
         }
 
         if (normalizedType === "лекция") {
-          // General lecture should NOT match railway lectures
-          const isRailwayLecture = normalizedEntryType.includes("объект") && normalizedEntryType.includes("железн")
-          // General lecture should NOT match Машинист/Диспетчер lectures — those have their own separate criterion
-          const isSpecificLecture =
-            normalizedEntryType.includes("машинист") ||
-            normalizedEntryType.includes("диспетчер") ||
-            normalizedEntryTitle.includes("машинист") ||
-            normalizedEntryTitle.includes("диспетчер")
-          const isGeneralLecture =
-            (normalizedEntryType === "лекция" && !isSpecificLecture) ||
-            (normalizedEntryType.includes("лекци") && !isRailwayLecture && !isSpecificLecture)
+          const isRailwayLecture = normalizedEntryText.includes("объект") && normalizedEntryText.includes("железн")
+          const isSpecificLecture = normalizedEntryText.includes("машинист") || normalizedEntryText.includes("диспетчер")
+          const isGeneralLecture = normalizedEntryText.includes("лекци") && !isRailwayLecture && !isSpecificLecture
           return isGeneralLecture || (isSpecificLecture && excessSpecialLectureEntryIds.has(entry.id))
         }
 
-        // Машинист / Поездной диспетчер lectures — only match their own criterion
         if (normalizedType === "лекция-машинист") {
-          return normalizedEntryType.includes("лекци") && normalizedEntryTitle.includes("машинист")
+          return normalizedEntryText.includes("лекци") && normalizedEntryText.includes("машинист")
         }
         if (normalizedType === "лекция-диспетчер") {
-          return normalizedEntryType.includes("лекци") && normalizedEntryTitle.includes("диспетчер")
+          return normalizedEntryText.includes("лекци") && normalizedEntryText.includes("диспетчер")
         }
 
-        // Strict matching for specific event types
         if (normalizedType.includes("выездн") || normalizedType.includes("межфракционн")) {
-          return normalizedEntryType.includes(normalizedType.split(" ")[0])
+          return normalizedEntryText.includes(normalizedType.split(" ")[0])
         }
 
         // General event matching - exclude specific types
         if (normalizedType === "мероприятие" || normalizedType === "общее мероприятие") {
           const isGeneralEvent =
-            normalizedEntryType === "мероприятие" ||
-            normalizedEntryType === "общее мероприятие" ||
-            normalizedEntryType === "мероприятие для сотрудников"
-          const isSpecificEvent = normalizedEntryType.includes("выездн") || normalizedEntryType.includes("межфракционн")
+            normalizedEntryText.includes("мероприятие") || normalizedEntryText.includes("мероприяти")
+          const isSpecificEvent = normalizedEntryText.includes("выездн") || normalizedEntryText.includes("межфракционн")
           return isGeneralEvent && !isSpecificEvent
         }
 
-        // For other activity types, use exact or contains matching
-        return (
-          normalizedEntryType === normalizedType ||
-          normalizedEntryType.includes(normalizedType) ||
-          normalizedType.includes(normalizedEntryType)
-        )
+        // Match the selected activity against both the recorded category and its title.
+        return normalizedEntryText.includes(normalizedType) || normalizedType.includes(normalizedEntryType)
       })
 
       if (matches) {

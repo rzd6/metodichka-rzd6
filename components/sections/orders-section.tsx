@@ -28,6 +28,13 @@ interface OrderAccount {
   position_title: string | null
 }
 
+interface OrderSheetEmployee {
+  nickname: string
+  position: string
+  warnings: string
+  reprimands: string
+}
+
 const ACCOUNT_LIST_KEY = "/api/users?order_accounts=1"
 const ORDER_NAME_KEY = "orders-full-name"
 
@@ -65,10 +72,26 @@ export function OrdersSection() {
   const [fullName, setFullName] = useState("")
   const [selectedAccountId, setSelectedAccountId] = useState("")
   const [currentUserPosition, setCurrentUserPosition] = useState("")
+  const [currentUserCredentials, setCurrentUserCredentials] = useState<{ username: string; password: string } | null>(null)
   const { theme, userProfile } = useTheme()
   const { data: accounts = [], error: accountsError } = useSWR(ACCOUNT_LIST_KEY, fetchOrderAccounts, {
     revalidateOnFocus: false,
   })
+  const { data: sheetEmployees = [], error: sheetEmployeesError } = useSWR<OrderSheetEmployee[]>(
+    currentUserCredentials?.username ? ["/api/order-sheet-data", currentUserCredentials.username] : null,
+    async ([url]) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(currentUserCredentials),
+      })
+      const result = await response.json()
+      if (!response.ok || result.error) throw new Error(result.error || "Не удалось загрузить сведения из таблицы")
+      return Array.isArray(result.data) ? result.data as OrderSheetEmployee[] : []
+    },
+    { revalidateOnFocus: true },
+  )
 
   useEffect(() => {
     try {
@@ -81,8 +104,14 @@ export function OrdersSection() {
       try {
         const currentUser = JSON.parse(localStorage.getItem("currentUser") || "null")
         setCurrentUserPosition(typeof currentUser?.position === "string" ? currentUser.position : "")
+        setCurrentUserCredentials(
+          typeof currentUser?.nickname === "string" && typeof currentUser?.password === "string"
+            ? { username: currentUser.nickname, password: currentUser.password }
+            : null,
+        )
       } catch {
         setCurrentUserPosition("")
+        setCurrentUserCredentials(null)
       }
     }
 
@@ -102,6 +131,7 @@ export function OrdersSection() {
     [accounts],
   )
   const selectedAccount = linkedAccounts.find((account) => account.id === selectedAccountId)
+  const selectedSheetEmployee = sheetEmployees.find((employee) => employee.nickname === selectedAccount?.username)
   const getTieColor = () => getThemeColor(theme.colorTheme)
 
   const updateFullName = (value: string) => {
