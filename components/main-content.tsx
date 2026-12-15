@@ -217,7 +217,6 @@ function MainContentInner() {
       }
     }
     window.addEventListener("focus", handleWindowFocus)
-    return () => window.removeEventListener("focus", handleWindowFocus)
 
     // Expose a no-arg version so handleSectionChange can trigger it
     refreshCurrentUserRef.current = async () => {
@@ -244,8 +243,6 @@ function MainContentInner() {
   if (assignedRoles.includes("Администратор")) assignedRoles.push("Руководство")
   return assignedRoles.some((role) => a.allowed_roles.includes(role))
         })
-        const hasUnread = filtered.some((article) => !readIds.has(String(article.id)))
-
         const unreadCount = filtered.filter((article) => !readIds.has(String(article.id))).length
         localStorage.setItem("rzd-notifications-unread-count", String(unreadCount))
 
@@ -271,6 +268,7 @@ function MainContentInner() {
     window.addEventListener("userDataUpdated", handleUserUpdate)
 
     return () => {
+      window.removeEventListener("focus", handleWindowFocus)
       window.removeEventListener("userRoleUpdated", handleUserUpdate)
       window.removeEventListener("userDataUpdated", handleUserUpdate)
     }
