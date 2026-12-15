@@ -2,8 +2,7 @@ import { NextResponse } from "next/server"
 import { google } from "googleapis"
 import { GoogleAuth } from "google-auth-library"
 import { getSupabaseServer } from "@/lib/supabase-server"
-
-const SPREADSHEET_ID = "1CnTpA7Xj7T5Tsofw_oq9S9FldU_AnOd_oiGMLPigEEg"
+import { EMPLOYEE_SPREADSHEET_ID, EMPLOYEE_SHEET_RANGE } from "@/lib/employee-sheet"
 const SERVICE_ACCOUNT_EMAIL = "rzd6-metodichka@rzd-metodichka.iam.gserviceaccount.com"
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly"
 
@@ -23,6 +22,7 @@ function createSheetsAuth() {
 }
 
 export async function POST(request: Request) {
+  let stage = "проверка учетной записи"
   try {
     const body = await request.json()
     const username = typeof body.username === "string" ? body.username.trim() : ""
@@ -40,10 +40,11 @@ export async function POST(request: Request) {
     if (userError) throw userError
     if (!user) return NextResponse.json({ error: "Учетные данные не подтверждены" }, { status: 401 })
 
+    stage = "чтение листа «Сотрудники»"
     const sheets = google.sheets({ version: "v4", auth: createSheetsAuth() })
     const { data } = await sheets.spreadsheets.values.get({
-      spreadsheetId: SPREADSHEET_ID,
-      range: "A:N",
+      spreadsheetId: EMPLOYEE_SPREADSHEET_ID,
+      range: EMPLOYEE_SHEET_RANGE,
     })
     const rows = (data.values ?? []).flatMap((row) => {
       const nickname = String(row[0] ?? "").trim()
@@ -58,7 +59,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ data: rows }, { headers: { "Cache-Control": "no-store" } })
   } catch (error) {
-    console.error("[order-sheet-data] failed to read employee rows", error)
-    return NextResponse.json({ error: "Не удалось загрузить сведения о сотрудниках из таблицы" }, { status: 500 })
+    const message = error instanceof Error ? error.message : String(error)
+    console.error(`[order-sheet-data] failed during ${stage}:`, message)
+    return NextResponse.json({ error: `Не удалось выполнить этап: ${stage}` }, { status: 500 })
   }
 }
