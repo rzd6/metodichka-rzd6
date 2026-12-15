@@ -116,6 +116,7 @@ interface WorkEntry {
   uploadDate: string
   filesCount: number
   uploadedOn?: string
+  performedDate?: string
   screenshotDates?: string[]
   reviewFlags?: string[]
 }
@@ -293,6 +294,20 @@ function getScreenshotReviewFlags(
 
 function getEntryUploadDate(entry: WorkEntry): string | null {
   return parseReportDate(entry.uploadedOn) ?? parseReportDate(entry.uploadDate)
+}
+
+function getEntryPerformedDate(entry: WorkEntry): string | null {
+  const storedDate = parseReportDate(entry.performedDate)
+  if (storedDate) return storedDate
+  return (entry.screenshotDates ?? [])
+    .map(parseReportDate)
+    .filter((date): date is string => Boolean(date))
+    .sort()[0] ?? null
+}
+
+function formatEntryPerformedDate(entry: WorkEntry): string {
+  const date = getEntryPerformedDate(entry)
+  return date ? new Date(`${date}T12:00:00`).toLocaleDateString("ru-RU") : "не определена"
 }
 
 function hasScreenshotDatesInPeriod(entry: WorkEntry, start: string, end: string): boolean {
@@ -835,6 +850,7 @@ export function ReportGenerationSection() {
             uploadDate: entry.uploadDate || new Date().toLocaleDateString("ru-RU"),
             filesCount: entry.filesCount || 1,
             uploadedOn: entry.uploadedOn || undefined,
+            performedDate: entry.performedDate || undefined,
             screenshotDates: Array.isArray(entry.screenshotDates) ? entry.screenshotDates : [],
             reviewFlags: Array.isArray(entry.reviewFlags) ? entry.reviewFlags : [],
           }))
@@ -1428,7 +1444,7 @@ export function ReportGenerationSection() {
     if (!screenshotAnalysis || isUploading || isUploadingAnalyzedGroups || uploadingScreenshotGroupId) return
     const existingEntry = findIncompleteWeeklyEntry(group.activityType, group.activityTitle, screenshotAnalysis.week, group.screenshots.length)
     if (!isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots) && !existingEntry) {
-      toast({ title: "Активность пока неполная", description: `Для этой активности нужно ${getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)?.label ?? "больше доказательств"}. Добавьте недостающие скриншоты пер��д загрузкой.`, variant: "destructive" })
+      toast({ title: "Активность пока неполная", description: `Для этой активности нужно ${getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)?.label ?? "больше доказательств"}. Добавьте недостающие скриншоты пер����д загрузкой.`, variant: "destructive" })
       return
     }
     setUploadingScreenshotGroupId(group.id)
@@ -1687,6 +1703,10 @@ export function ReportGenerationSection() {
             ...existingWeeklyEntry,
             folderUrl: folderUrls.length === 1 ? folderUrls[0] : folderUrls.length > 1 ? folderUrls : existingWeeklyEntry.folderUrl,
             screenshotDates: [...(existingWeeklyEntry.screenshotDates ?? []), ...(overrides?.screenshotDates ?? [])],
+            performedDate: [...(existingWeeklyEntry.screenshotDates ?? []), ...(overrides?.screenshotDates ?? [])]
+              .map(parseReportDate)
+              .filter((date): date is string => Boolean(date))
+              .sort()[0] ?? existingWeeklyEntry.performedDate,
             reviewFlags: [...new Set([
               ...(existingWeeklyEntry.reviewFlags ?? []).filter((flag) => flag !== "AI-проверка не выполнена"),
               ...(overrides?.reviewFlags ?? []),
@@ -1700,6 +1720,10 @@ export function ReportGenerationSection() {
             folderUrl: folderUrls.length === 1 ? folderUrls[0] : folderUrls,
             uploadDate: uploadedAt.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" }),
             uploadedOn: getMoscowDate(uploadedAt),
+            performedDate: (overrides?.screenshotDates ?? [])
+              .map(parseReportDate)
+              .filter((date): date is string => Boolean(date))
+              .sort()[0],
             screenshotDates: overrides?.screenshotDates ?? [],
             reviewFlags: overrides?.reviewFlags ?? (target === "weekly" ? ["AI-проверка не выполнена"] : []),
             filesCount: files.length,
@@ -3231,7 +3255,7 @@ export function ReportGenerationSection() {
                               </span>
                               <span className={`text-sm ${theme.mode === "dark" ? "text-white/60" : "text-gray-600"}`}>
                                 {entry.activityType && `${entry.activityType} • `}
-                                {entry.uploadDate} • {entry.filesCount} файл(ов)
+                                Дата проведения: {formatEntryPerformedDate(entry)} • {entry.filesCount} файл(ов)
                               </span>
                             </div>
                           </div>
@@ -3258,6 +3282,9 @@ export function ReportGenerationSection() {
                           >
                             <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                               <span className="font-medium">Дата загрузки:</span> {entry.uploadDate}
+                            </p>
+                            <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
+                              <span className="font-medium">Дата проведения:</span> {formatEntryPerformedDate(entry)}
                             </p>
                             {entry.activityType && (
                               <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
@@ -3503,7 +3530,7 @@ export function ReportGenerationSection() {
                                 {index + 1}. {entry.title}
                               </span>
                               <span className={`text-sm ${theme.mode === "dark" ? "text-white/60" : "text-gray-600"}`}>
-                                ({entry.uploadDate}) • {entry.filesCount} файл(ов)
+                                Дата проведения: {formatEntryPerformedDate(entry)} • {entry.filesCount} файл(ов)
                               </span>
                             </div>
                           </div>
@@ -3523,6 +3550,9 @@ export function ReportGenerationSection() {
                           >
                             <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                               <span className="font-medium">Дата загрузки:</span> {entry.uploadDate}
+                            </p>
+                            <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
+                              <span className="font-medium">Дата проведения:</span> {formatEntryPerformedDate(entry)}
                             </p>
                             <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                               <span className="font-medium">Требование:</span> {entry.title}
@@ -3765,7 +3795,7 @@ export function ReportGenerationSection() {
                                 {index + 1}. {entry.title}
                               </span>
                               <span className={`text-sm ${theme.mode === "dark" ? "text-white/60" : "text-gray-600"}`}>
-                                ({entry.uploadDate}) • {entry.filesCount} файл(ов)
+                                Дата проведения: {formatEntryPerformedDate(entry)} • {entry.filesCount} файл(ов)
                               </span>
                             </div>
                           </div>
@@ -3785,6 +3815,9 @@ export function ReportGenerationSection() {
                           >
                             <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                               <span className="font-medium">Дата загрузки:</span> {entry.uploadDate}
+                            </p>
+                            <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
+                              <span className="font-medium">Дата проведения:</span> {formatEntryPerformedDate(entry)}
                             </p>
                             <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                               <span className="font-medium">Требование:</span> {entry.title}
@@ -4015,7 +4048,7 @@ export function ReportGenerationSection() {
                                 {index + 1}. {entry.title}
                               </span>
                               <span className={`text-sm ${theme.mode === "dark" ? "text-white/60" : "text-gray-600"}`}>
-                                ({entry.uploadDate}) • {entry.filesCount} файл(ов)
+                                Дата проведения: {formatEntryPerformedDate(entry)} • {entry.filesCount} файл(ов)
                               </span>
                             </div>
                           </div>
@@ -4035,6 +4068,9 @@ export function ReportGenerationSection() {
                           >
                             <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                               <span className="font-medium">Дата загрузки:</span> {entry.uploadDate}
+                            </p>
+                            <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
+                              <span className="font-medium">Дата проведения:</span> {formatEntryPerformedDate(entry)}
                             </p>
                             <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                               <span className="font-medium">Требование:</span> {entry.title}
@@ -4376,7 +4412,7 @@ export function ReportGenerationSection() {
                                   <div className="text-left">
                                     <div className="font-medium">{entry.activityType} — {entry.title}</div>
                                     <div className="text-sm text-muted-foreground">
-                                      {entry.userNickname} · загружено {entry.uploadDate} · {entry.filesCount} скриншота
+                                      {entry.userNickname} · проведение {formatEntryPerformedDate(entry)} · {entry.filesCount} скриншота
                                     </div>
                                   </div>
                                 </div>
@@ -4391,6 +4427,10 @@ export function ReportGenerationSection() {
                                 <div className="flex flex-wrap gap-x-2 text-sm">
                                   <span className="text-muted-foreground">Дата загрузки:</span>
                                   <span>{entry.uploadDate}</span>
+                                </div>
+                                <div className="flex flex-wrap gap-x-2 text-sm">
+                                  <span className="text-muted-foreground">Дата проведения:</span>
+                                  <span>{formatEntryPerformedDate(entry)}</span>
                                 </div>
                                 <div className="flex flex-wrap gap-x-2 text-sm">
                                   <span className="text-muted-foreground">Даты на скриншотах:</span>

@@ -132,6 +132,7 @@ export function OrdersSection() {
   )
   const selectedAccount = linkedAccounts.find((account) => account.id === selectedAccountId)
   const selectedSheetEmployee = sheetEmployees.find((employee) => employee.nickname === selectedAccount?.username)
+  const selectedEmployeePosition = selectedSheetEmployee?.position || selectedAccount?.position_title || selectedAccount?.position || ""
   const getTieColor = () => getThemeColor(theme.colorTheme)
 
   const updateFullName = (value: string) => {
@@ -266,6 +267,11 @@ export function OrdersSection() {
           {!accountsError && accounts.length > 0 && linkedAccounts.length === 0 && (
             <p className="text-xs text-muted-foreground">У сотрудников пока нет привязанных ссылок на ВК.</p>
           )}
+          {selectedAccount && (
+            <p className="text-sm text-muted-foreground" aria-live="polite">
+              Текущее положение: {selectedEmployeePosition || "не указано"}
+            </p>
+          )}
         </Field>
         <Field>
           <FieldLabel htmlFor="order-full-name">Имя и фамилия для подписи</FieldLabel>
@@ -278,7 +284,7 @@ export function OrdersSection() {
           />
         </Field>
         <p className={`sm:col-span-2 text-xs ${theme.mode === "dark" ? "text-white/55" : "text-gray-500"}`}>
-          Имя сохраняется только в этом браузере и подставляется во все категории приказов. Должность берётся из вашего профиля, а ссылку на ВК — из выбранного аккаунта сотрудника.
+          Имя сохраняется только в этом браузере и подставляется во все категории приказов. Должность в подписи берётся из вашего профиля, а ссылка на ВК — из выбранного аккаунта сотрудника.
         </p>
       </section>
 

@@ -6,8 +6,10 @@ import { AlertTriangle, BadgeCheck, BookOpenCheck, ExternalLink, FileSearch, Loa
 import { toast } from "sonner"
 import { useTheme } from "@/contexts/theme-context"
 import { getThemeColor } from "@/lib/theme-utils"
+import { getAssignedRoles, normalizeStoredRole } from "@/data/roles"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -53,12 +55,26 @@ export function RpBioCheckSection() {
   const color = getThemeColor(theme.colorTheme)
   const dark = theme.mode === "dark"
   const [reviewerId, setReviewerId] = useState("")
+  const [reviewerUsername, setReviewerUsername] = useState("")
+  const [canDeleteAnyReview, setCanDeleteAnyReview] = useState(false)
+  const [pendingDeleteReview, setPendingDeleteReview] = useState<Review | null>(null)
+  const [deletePassword, setDeletePassword] = useState("")
+  const [isDeletingReview, setIsDeletingReview] = useState(false)
 
   useEffect(() => {
     try {
-      setReviewerId(String(JSON.parse(localStorage.getItem("currentUser") || "{}").id ?? ""))
+      const currentUser = JSON.parse(localStorage.getItem("currentUser") || "{}")
+      setReviewerId(String(currentUser.id ?? ""))
+      setReviewerUsername(String(currentUser.nickname ?? ""))
+      const primaryRole = normalizeStoredRole(String(currentUser.position ?? currentUser.role ?? ""))
+      setCanDeleteAnyReview(
+        getAssignedRoles(primaryRole, typeof currentUser.secondaryRole === "string" ? currentUser.secondaryRole : undefined)
+          .includes("Тех. Администратор"),
+      )
     } catch {
       setReviewerId("")
+      setReviewerUsername("")
+      setCanDeleteAnyReview(false)
     }
   }, [])
 
@@ -77,21 +93,26 @@ export function RpBioCheckSection() {
   const [isRzd, setIsRzd] = useState(true)
   const [busy, setBusy] = useState(false)
 
-  async function deleteReview(review: Review) {
-    if (review.reviewerId !== reviewerId || !window.confirm(`Удалить проверку «${review.title}»?`)) return
+  async function deleteReview(review: Review, password: string) {
+    if ((!canDeleteAnyReview && review.reviewerId !== reviewerId) || !reviewerUsername || !password) return
+    setIsDeletingReview(true)
     try {
       const response = await fetch("/api/rp-bio-reviews", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reviewerId, id: review.id }),
+        body: JSON.stringify({ username: reviewerUsername, password, id: review.id }),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || "Не удалось удалить проверку")
       if (selectedId === review.id) setSelectedId("")
+      setPendingDeleteReview(null)
+      setDeletePassword("")
       await mutate()
       toast.success("Проверка удалена")
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Не удалось удалить проверку")
+    } finally {
+      setIsDeletingReview(false)
     }
   }
 
@@ -238,7 +259,7 @@ export function RpBioCheckSection() {
             <h2 className="text-lg font-semibold">История проверок</h2>
             <p className={`text-sm ${muted}`}>Последние сохранённые проверки</p>
           </CardHeader>
-          <CardContent className="flex flex-col gap-2">
+          <CardContent className="flex max-h-[min(70vh,48rem)] flex-col gap-2 overflow-y-auto overscroll-contain pr-2">
             {isLoading && <p className={`py-4 text-sm ${muted}`} role="status">Загружаем историю…</p>}
             {error && <p className="py-3 text-sm text-red-400" role="alert">{error.message}</p>}
             {!isLoading && !error && reviews.length === 0 && <p className={`py-4 text-sm ${muted}`}>Пока нет проверок. Вставьте ссылку на тему выше.</p>}
@@ -251,7 +272,7 @@ export function RpBioCheckSection() {
                 {review.url && <a href={review.url} target="_blank" rel="noopener noreferrer" aria-label={`Открыть тему: ${review.title}`} className="rounded-md p-2 hover:bg-white/10" style={{ color }}>
                   <ExternalLink className="size-4" aria-hidden="true" />
                 </a>}
-                {review.reviewerId === reviewerId && <Button type="button" variant="ghost" size="icon" aria-label={`Удалить проверку: ${review.title}`} onClick={() => void deleteReview(review)} className="shrink-0 text-red-400 hover:text-red-300">
+                {(review.reviewerId === reviewerId || canDeleteAnyReview) && <Button type="button" variant="ghost" size="icon" aria-label={`Удалить проверку: ${review.title}`} onClick={() => { setDeletePassword(""); setPendingDeleteReview(review) }} className="shrink-0 text-red-400 hover:text-red-300">
                   <Trash2 data-icon="inline-start" />
                 </Button>}
               </div>
@@ -322,6 +343,51 @@ export function RpBioCheckSection() {
           </Card>
         )}
       </div>
+      <Dialog
+        open={Boolean(pendingDeleteReview)}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingReview) {
+            setPendingDeleteReview(null)
+            setDeletePassword("")
+          }
+        }}
+      >
+        <DialogContent className={dark ? "border-white/10 bg-[#0e1318] text-white" : "bg-white text-gray-900"}>
+          <DialogHeader>
+            <DialogTitle>Подтвердите удаление</DialogTitle>
+            <DialogDescription className={muted}>
+              {pendingDeleteReview ? `Удалить проверку «${pendingDeleteReview.title}»? Введите пароль учетной записи.` : "Введите пароль учетной записи для подтверждения."}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (pendingDeleteReview) void deleteReview(pendingDeleteReview, deletePassword)
+            }}
+          >
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="rp-bio-delete-password">Пароль</Label>
+              <Input
+                id="rp-bio-delete-password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={deletePassword}
+                onChange={(event) => setDeletePassword(event.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={isDeletingReview} onClick={() => setPendingDeleteReview(null)}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={isDeletingReview || !deletePassword} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                {isDeletingReview ? "Удаляем…" : "Удалить"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </section>
   )
 }

@@ -122,6 +122,10 @@
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    scrollbar-gutter: stable;
+  }
+
   html,
   body {
     background: transparent;
@@ -150,6 +154,7 @@
     border-radius: 6px;
     border: 2px solid transparent;
     background-clip: padding-box;
+    transition: background-color 240ms ease, opacity 240ms ease;
   }
 
   ::-webkit-scrollbar-thumb:hover {
