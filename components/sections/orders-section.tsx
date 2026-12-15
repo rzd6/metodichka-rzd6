@@ -132,7 +132,6 @@ export function OrdersSection() {
   )
   const selectedAccount = linkedAccounts.find((account) => account.id === selectedAccountId)
   const selectedSheetEmployee = sheetEmployees.find((employee) => employee.nickname === selectedAccount?.username)
-  const selectedEmployeePosition = selectedSheetEmployee?.position || selectedAccount?.position_title || selectedAccount?.position || ""
   const getTieColor = () => getThemeColor(theme.colorTheme)
 
   const updateFullName = (value: string) => {
@@ -151,13 +150,17 @@ export function OrdersSection() {
     const accountMarkup = selectedAccount && profileUrl
       ? `[${profileUrl}|${safeMarkupText(selectedAccount.username)}]`
       : "Nick_Name"
-    const warnings = safeMarkupText(selectedSheetEmployee?.warnings || "") || "0"
-    const reprimands = safeMarkupText(selectedSheetEmployee?.reprimands || "") || "0"
+    const formatCount = (value: string | undefined, maximum: number) => {
+      const match = safeMarkupText(value || "").match(/^(\d+)(?:\s*\/\s*\d+)?$/)
+      return `${match?.[1] || "0"}/${maximum}`
+    }
+    const warnings = formatCount(selectedSheetEmployee?.warnings, 5)
+    const reprimands = formatCount(selectedSheetEmployee?.reprimands, 3)
 
     return template
       .replace(/\[Должность\s*\|\s*Имя Фамилия\]/gi, `[${position} | ${safeName}]`)
       .replaceAll("Nick_Name", accountMarkup)
-      .replaceAll("П: 0/5 В: 0/3", `П: ${warnings}/5 В: ${reprimands}/3`)
+      .replaceAll("П: 0/5 В: 0/3", `П: ${warnings} В: ${reprimands}`)
   }
 
   const copyToClipboard = (text: string, id: string) => {
@@ -269,11 +272,6 @@ export function OrdersSection() {
           {accountsError && <p className="text-xs text-destructive">Не удалось загрузить список аккаунтов.</p>}
           {!accountsError && accounts.length > 0 && linkedAccounts.length === 0 && (
             <p className="text-xs text-muted-foreground">У сотрудников пока нет привязанных ссылок на ВК.</p>
-          )}
-          {selectedAccount && (
-            <p className="text-sm text-muted-foreground" aria-live="polite">
-              Текущее положение: {selectedEmployeePosition || "не указано"}
-            </p>
           )}
         </Field>
         <Field>
