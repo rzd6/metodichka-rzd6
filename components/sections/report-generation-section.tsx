@@ -667,7 +667,7 @@ function matchesPromotionEntry(entry: WorkEntry, requirement: string): boolean {
 
   if (contains(/лекци/)) {
     if (!activityType.includes("лекци") && !entryText.includes("лекци")) return false
-    const quotedTopic = requirement.match(/[«“„\"]([^»”\"]+)[»”\"]/u)?.[1]
+    const quotedTopic = requirement.match(/[«“„"]([^»”"]+)[»”"]/u)?.[1]
     const topic = normalizePromotionText(quotedTopic ?? (contains(/вступительн/) ? "вступительная" : contains(/авари/) ? "авария" : ""))
     return !topic || topic.split(/\s+/).filter((word) => word.length > 2).every((word) => entryText.includes(word))
   }
