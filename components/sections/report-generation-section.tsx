@@ -546,25 +546,35 @@ const extractNumberFromRequirement = (requirement: string): number => {
   return 1 // Default to 1 if no number found
 }
 
+const getRequiredActivityCount = (requirement: string): number => {
+  const normalized = requirement.toLowerCase().replace(/ё/g, "е")
+  if (normalized.includes("отстоять") && normalized.includes("30 минут")) {
+    if (/четыр[её]х|четыре/.test(normalized)) return 4
+    if (/тр[её]х|три/.test(normalized)) return 3
+    if (/двух|две|2 разных/.test(normalized)) return 2
+    return 1
+  }
+  return extractNumberFromRequirement(requirement)
+}
+
 const getRequiredEvidenceCount = (requirement: string): number => {
-  const normalized = requirement.toLowerCase()
+  const normalized = requirement.toLowerCase().replace(/ё/g, "е")
+  const activityCount = getRequiredActivityCount(requirement)
 
   if (normalized.includes("40 меток")) return 40
   if (normalized.includes("отработать 7")) return 7
-  if (normalized.includes("сопроводить")) return extractNumberFromRequirement(requirement) * 2
-  if (normalized.includes("отстоять") && normalized.includes("30 минут")) {
-    const locationCount = /четыр[её]х|четыре/.test(normalized)
-      ? 4
-      : /тр[её]х|три/.test(normalized)
-        ? 3
-        : /двух|две|2 разных/.test(normalized)
-          ? 2
-          : 1
-    return locationCount * 4
+  if (normalized.includes("отстоять") && normalized.includes("30 минут")) return activityCount * 4
+  if (normalized.includes("экзамен") || normalized.includes("тэул") || normalized.includes("пэул")) {
+    return activityCount * (/практическ|пэул/.test(normalized) ? 4 : 2)
   }
-  if (normalized.includes("вступительную") || normalized.includes("монтёр путей") || normalized.includes("авария")) return 2
+  if (normalized.includes("лекци") || normalized.includes("трениров")) return activityCount * 2
+  if (normalized.includes("мероприят")) return activityCount * 3
+  if (normalized.includes("сопровод") || normalized.includes("рейс с диспетчером") || normalized.includes("поездных рейс")) {
+    return activityCount * 2
+  }
+  if (normalized.includes("автономн")) return activityCount
 
-  return extractNumberFromRequirement(requirement)
+  return activityCount
 }
 
 const getActivityTypeFromRequirement = (requirement: string): string => {
@@ -645,6 +655,43 @@ const getRequirementsForReportType = (type: "pto" | "cdud", position: string): s
     default:
       return null
   }
+}
+
+const normalizePromotionText = (value: string) => value.toLowerCase().replace(/ё/g, "е").replace(/[^а-яa-z0-9]+/g, " ").trim()
+
+function matchesPromotionEntry(entry: WorkEntry, requirement: string): boolean {
+  const requirementText = normalizePromotionText(requirement)
+  const entryText = normalizePromotionText(`${entry.activityType} ${entry.title}`)
+  const activityType = normalizePromotionText(entry.activityType)
+  const contains = (pattern: RegExp) => pattern.test(requirementText)
+
+  if (contains(/лекци/)) {
+    if (!activityType.includes("лекци") && !entryText.includes("лекци")) return false
+    const quotedTopic = requirement.match(/[«“„"]([^»”"]+)[»”"]/u)?.[1]
+    const topic = normalizePromotionText(quotedTopic ?? (contains(/вступительн/) ? "вступительная" : contains(/авари/) ? "авария" : ""))
+    return !topic || topic.split(/\s+/).filter((word) => word.length > 2).every((word) => entryText.includes(word))
+  }
+
+  if (contains(/экзамен|тэул|пэул/)) {
+    if (!activityType.includes("экзам") && !entryText.includes("экзам")) return false
+    if (contains(/псго/)) return entryText.includes("псго")
+    if (contains(/лиценз/)) return entryText.includes("лиценз") || entryText.includes("машинист")
+    if (contains(/практич|пэул/)) return entryText.includes("практич") || entryText.includes("пэул")
+    if (contains(/теорет|тэул/)) return entryText.includes("теорет") || entryText.includes("тэул")
+    return true
+  }
+
+  if (contains(/автономн/)) return entryText.includes("автоном")
+  if (contains(/трениров/)) return entryText.includes("трениров")
+  if (contains(/мероприят/)) return entryText.includes("мероприят") || entryText.includes("собеседован")
+  if (contains(/отстоять|дежурств/)) return entryText.includes("дежурств") || entryText.includes("дежурю")
+  if (contains(/сопровод/)) return entryText.includes("сопровожд") || entryText.includes("диспетчер")
+  if (contains(/рейс/)) return entryText.includes("рейс") || entryText.includes("сопровожд")
+  if (contains(/метк/)) return entryText.includes("метк") || entryText.includes("марк")
+  if (contains(/электрик|отработать/)) return entryText.includes("электрик") || entryText.includes("слесар") || entryText.includes("тех осмотр")
+
+  const meaningfulWords = requirementText.split(/\s+/).filter((word) => word.length > 3 && !/^(прослушать|присутствовать|провести|совершить|отработать|сдать|одном|одной|двух|разных|минут|скриншоты|каждые|будучи|знание|управление|локомотивом|google|форма)$/.test(word))
+  return meaningfulWords.length > 0 && meaningfulWords.every((word) => entryText.includes(word))
 }
 
 // Mock user profile data, assuming it's fetched elsewhere or statically defined
@@ -2190,10 +2237,8 @@ export function ReportGenerationSection() {
       const position = previewPosition || currentUser?.position || ""
       const alternatives = getPromotionRequirementsForPosition(position as Position)?.alternatives?.[requirement] ?? []
       const evidenceOptions = [requirement, ...alternatives].map((title) => {
-        const matchingCount = entries
-          .filter((entry) => entry.title.toLowerCase().trim() === title.toLowerCase().trim())
-          .reduce((total, entry) => total + Math.max(1, entry.filesCount || 0), 0)
-        const requiredCount = getRequiredEvidenceCount(title)
+        const matchingCount = entries.filter((entry) => matchesPromotionEntry(entry, title)).length
+        const requiredCount = getRequiredActivityCount(title)
         const percentage = Math.min((matchingCount / requiredCount) * 100, 100)
         return { fulfilled: matchingCount >= requiredCount, progress: `${matchingCount}/${requiredCount}`, percentage }
       })
@@ -2483,6 +2528,29 @@ export function ReportGenerationSection() {
               />
             </div>
 
+            {(reportType === "pto" || reportType === "cdud") && (
+              <section aria-label="Правила оформления скриншотов" className="rounded-lg border bg-muted/40 p-4">
+                <h3 className="font-semibold">Правила скриншотов</h3>
+                <ul className="mt-2 flex flex-col gap-1 text-sm text-muted-foreground">
+                  <li>На каждом скриншоте должны быть видны сервер в нижнем углу, чат, HUD и время над HUD либо команда /timestamp.</li>
+                  <li>Скриншоты принимаются не старше 14 дней и только после назначения на текущую должность. Не используйте фото с телефона или изменённые изображения.</li>
+                  <li>Скриншоты из игровой консоли F8 не принимаются; исключение — доказательство выплаты за рейс для машиниста.</li>
+                  <li>Лекция: 2 кадра — начало и конец. Мероприятие (включая межфракционное): 3 кадра — начало, процесс и завершение.</li>
+                </ul>
+                {reportType === "cdud" && (
+                  <div className="mt-3 border-t pt-3 text-sm">
+                    <h4 className="font-medium">Дополнительно для ЦдУД</h4>
+                    <ul className="mt-1 flex flex-col gap-1 text-muted-foreground">
+                      <li>Рейс с ДНЦ: доклады диспетчера в начале и конце. Автономный рейс: один кадр в конце с уведомлением о выплате; консоль разрешена только для этого уведомления.</li>
+                      <li>Рейс с машинистом для повышения помощника: отправление из депо и прибытие с закреплением состава.</li>
+                      <li>Теоретический экзамен: начало и конец. Практический: начало, отправление, прибытие и окончание.</li>
+                      <li>Google-форма ПСГО: от 7 баллов; лицензия машиниста: от 10 баллов.</li>
+                    </ul>
+                  </div>
+                )}
+              </section>
+            )}
+
             {warningProgress && pointsRequired ? (
               <div className="space-y-4">
                 <h3 className="font-semibold text-lg">Система баллов (жетонов):</h3>
@@ -2593,7 +2661,7 @@ export function ReportGenerationSection() {
                               </span>
                             ) : null}
                           </p>
-                          {(result.fulfilled || result.progress !== `0/${getRequiredEvidenceCount(req)}`) && (
+                          {(result.fulfilled || result.progress !== `0/${getRequiredActivityCount(req)}`) && (
                             <p className="text-xs text-muted-foreground mt-1">
                               Подтверждения: {result.fulfilled ? "все загружены" : `${result.progress} (${Math.round(result.percentage)}%)`}
                             </p>
@@ -2899,7 +2967,7 @@ export function ReportGenerationSection() {
             Генератор отчётов
           </h2>
           <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
-            Создание отчётов для различных подразделений РЖД
+            Создание отчётов для различных подразделени�� РЖД
           </p>
         </div>
       </div>
