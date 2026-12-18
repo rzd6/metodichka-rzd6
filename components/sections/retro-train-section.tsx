@@ -24,6 +24,7 @@ export function RetroTrainSection() {
   }, [])
 
   const getTieColor = () => getThemeColor(theme.colorTheme)
+  const retroContent = contentOverride?.main ?? contentData.retro
 
   const copyToClipboard = (text: string, id: string) => {
     navigator.clipboard.writeText(text)
@@ -746,23 +747,57 @@ export function RetroTrainSection() {
             </div>
           </AccordionContent>
         </AccordionItem>
-        {(contentOverride?.main ?? contentData.retro).map((retro: any) => (
-          <AccordionItem
-            key={retro.id}
-            value={retro.id}
-            className={`border-2 rounded-2xl overflow-hidden ${theme.mode === "dark" ? "bg-[#0f1419]/50 border-white/10" : "bg-white border-gray-200"}`}
-          >
-            <AccordionTrigger className="px-6 py-4 hover:no-underline">
-              <div className="flex items-center gap-3">
-                <Radio className="w-5 h-5" style={{ color: getTieColor() }} />
-                <span className={`font-bold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
-                  {retro.number}. {retro.title}
+        <AccordionItem
+          value="excursion"
+          className={`overflow-hidden rounded-2xl border-2 ${theme.mode === "dark" ? "border-white/10 bg-[#0f1419]/50" : "border-gray-200 bg-white"}`}
+        >
+          <AccordionTrigger className="px-6 py-5 hover:no-underline">
+            <div className="flex min-w-0 items-center gap-4 text-left">
+              <div
+                className="flex size-12 shrink-0 items-center justify-center rounded-xl"
+                style={{ backgroundColor: `${getTieColor()}20` }}
+              >
+                <MapPin className="size-6" style={{ color: getTieColor() }} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: getTieColor() }}>
+                  Экскурсионная программа
+                </p>
+                <span className={`mt-1 block text-lg font-bold sm:text-xl ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
+                  Обзорная экскурсия
                 </span>
               </div>
-            </AccordionTrigger>
-            <AccordionContent className="px-6 pb-6">{renderContent(retro.content, retro.id)}</AccordionContent>
-          </AccordionItem>
-        ))}
+              <span
+                className={`ml-auto shrink-0 rounded-full px-3 py-1 text-xs font-medium ${theme.mode === "dark" ? "bg-white/10 text-white/75" : "bg-gray-100 text-gray-700"}`}
+              >
+                {retroContent.length} фрагм.
+              </span>
+            </div>
+          </AccordionTrigger>
+          <AccordionContent className="px-4 pb-5 sm:px-6">
+            <Accordion type="single" collapsible className="flex flex-col gap-3" aria-label="Фрагменты обзорной экскурсии">
+              {retroContent.map((retro: any) => (
+                <AccordionItem
+                  key={retro.id}
+                  value={retro.id}
+                  className={`overflow-hidden rounded-xl border ${theme.mode === "dark" ? "border-white/10 bg-[#0f1419]/60" : "border-gray-200 bg-gray-50/70"}`}
+                >
+                  <AccordionTrigger className="px-4 py-4 hover:no-underline sm:px-5">
+                    <div className="flex min-w-0 items-center gap-3 text-left">
+                      <Radio className="size-5 shrink-0" style={{ color: getTieColor() }} aria-hidden="true" />
+                      <span className={`font-semibold ${theme.mode === "dark" ? "text-white" : "text-gray-900"}`}>
+                        {retro.number}. {retro.id === "retro1" ? "Приветствие и начало маршрута" : retro.title}
+                      </span>
+                    </div>
+                  </AccordionTrigger>
+                  <AccordionContent className="px-4 pb-2 sm:px-5">
+                    {renderContent(retro.content, retro.id)}
+                  </AccordionContent>
+                </AccordionItem>
+              ))}
+            </Accordion>
+          </AccordionContent>
+        </AccordionItem>
       </Accordion>
     </div>
   )
