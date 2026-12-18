@@ -53,10 +53,7 @@ export function InterviewsSection() {
   )
 
   const formatLine = (text: string) => formatReportText(text, getUserReportPrefs())
-  const interviews = (contentOverride?.main ?? contentData.interviews).filter((interview: any) => {
-    const title = String(interview.title ?? "").toLowerCase()
-    return interview.id !== "interview6" && !(title.includes("медицин") && title.includes("карт"))
-  })
+  const interviews = contentOverride?.main ?? contentData.interviews
 
   const copyToClipboard = (text: string, id: string) => {
     clipboardCopy(formatLine(text))
