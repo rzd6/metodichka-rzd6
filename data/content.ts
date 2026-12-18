@@ -896,7 +896,7 @@ export const contentData = {
     {
       id: "interview6",
       title: "Проверка медицинской карты",
-      number: 5,
+      number: 6,
       content: [
         "say Предоставьте медицинскую карту.",
         "me протянув руку, взял медкарту гражданина",
@@ -1107,7 +1107,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro2"
+      id: "retro2",
       title: "Лекция о паровозе ЛВ",
       number: 2,
       content: [
@@ -1121,10 +1121,10 @@ export const contentData = {
         "say ..ласково называют паровоз “Лебедянка”. Интересно, что этот паровоз стал основой для создания еще более..",
         "say ..совершенной машины - серии “ЛВ”, которая стала одним из самых совершенных советских паровозов, который сейчас..",
         "say ..курсирует по просторам Провинции.",
-      ],  
-    }
+      ],
+    },
     {
-      id: "retro3"
+      id: "retro3",
       title: "Аэропорт «Угрюмоч»",
       number: 3,
       content: [
@@ -1137,7 +1137,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro4"
+      id: "retro4",
       title: "Стрелка Васильевского острова",
       number: 4,
       content: [
@@ -1152,7 +1152,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro5"
+      id: "retro5",
       title: "Мирнинская ГЭС",
       number: 5,
       content: [
@@ -1166,7 +1166,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro6"
+      id: "retro6",
       title: "Остановочный пункт 47км",
       number: 6,
       content: [
@@ -1177,7 +1177,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro7"
+      id: "retro7",
       title: "Прибытие в Невский",
       number: 7,
       content: [
@@ -1190,7 +1190,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro8"
+      id: "retro8",
       title: "Казанский собор",
       number: 8,
       content: [
@@ -1205,7 +1205,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro9"
+      id: "retro9",
       title: "Славка Центр",
       number: 9,
       content: [
@@ -1219,7 +1219,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro10"
+      id: "retro10",
       title: "Станция Невский",
       number: 10,
       content: [
@@ -1234,7 +1234,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro11"
+      id: "retro11",
       title: "Стоянка Невский",
       number: 11,
       content: [
@@ -1244,7 +1244,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro12"
+      id: "retro12",
       title: "Депо ТЧЭ-3",
       number: 12,
       content: [
@@ -1257,7 +1257,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro13"
+      id: "retro13",
       title: "Азино",
       number: 13,
       content: [
@@ -1270,7 +1270,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro14"
+      id: "retro14",
       title: "Прибытие в Приволжск",
       number: 14,
       content: [
@@ -1285,7 +1285,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro15"
+      id: "retro15",
       title: "Станция Приволжск",
       number: 15,
       content: [
@@ -1299,7 +1299,7 @@ export const contentData = {
       ],
     },
     {
-      id: "retro16"
+      id: "retro16",
       title: "Конец маршрута",
       number: 16,
       content: [
