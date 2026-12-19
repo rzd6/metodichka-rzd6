@@ -352,12 +352,12 @@ export function SettingsModal({ open, onOpenChange, initialTab, onRestartOnboard
             </Label>
             <div className="grid grid-cols-2 gap-4">
               {[
-                { value: "https://cdn.imgchest.com/files/44f2ed0b506b.jpg", label: "Железнодорожный Мост" },
-                { value: "https://cdn.imgchest.com/files/3a6ef907ed01.png", label: "Ночная Москва" },
-                { value: "https://cdn.imgchest.com/files/9f1b7e5f6697.png", label: "Паровозы в Петергофе" },
-                { value: "https://cdn.imgchest.com/files/5e47b278eb29.jpg", label: "Грузовой поезд" },
-                { value: "https://cdn.imgchest.com/files/a6bee2b5595d.png", label: "Зимний Сапсан" },
-                { value: "https://cdn.imgchest.com/files/bfeee0bc92ce.png", label: "Пассажирский ЭП2к" },
+                { value: "https://i.imgur.com/lkLmQTq.jpeg", label: "Железнодорожный Мост" },
+                { value: "https://i.imgur.com/fRUpgLP.jpeg", label: "Ночная Москва" },
+                { value: "https://i.imgur.com/SWUp7Y3.jpeg", label: "Паровозы в Петергофе" },
+                { value: "https://i.imgur.com/6aFvnZU.jpeg", label: "Грузовой поезд" },
+                { value: "https://i.imgur.com/CFfidvr.jpeg", label: "Зимний Сапсан" },
+                { value: "https://i.imgur.com/eIeYxZ1.jpeg", label: "Пассажирский ЭП2к" },
               ].map((bg) => (
                 <button
                   key={bg.value}
