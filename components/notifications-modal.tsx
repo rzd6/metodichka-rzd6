@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, type ReactNode } from "react"
+import { useState, useEffect, useRef, type ReactNode } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Bell, Users, X, Crown, Shield, UsersRound, Train, Wrench, Terminal } from "lucide-react"
@@ -47,6 +47,7 @@ const ROLE_AVATARS: Record<string, string> = {
 }
 
 const NOTIFICATION_URL_PATTERN = /(?:https?:\/\/|www\.)[^\s<>"']+|(?<![\w@])(?:[a-z0-9-]+\.)+(?:ru|com|org|net|io|dev|app|co|info|gg|me|tv|cc|online|site|рф)(?:\/[^\s<>"']*)?/gi
+const NOTIFICATIONS_PAGE_SIZE = 10
 
 function LinkifiedText({ text, color }: { text: string; color: string }) {
   const parts: ReactNode[] = []
@@ -89,9 +90,12 @@ function LinkifiedText({ text, color }: { text: string; color: string }) {
 export function NotificationsModal({ open, onOpenChange, userRole, secondaryRole, refreshKey, userId, onUnreadChange }: NotificationsModalProps) {
   const { theme } = useTheme()
   const [articles, setArticles] = useState<Article[]>([])
+  const [visibleCount, setVisibleCount] = useState(NOTIFICATIONS_PAGE_SIZE)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [authorAvatars, setAuthorAvatars] = useState<Record<string, string | null>>({})
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const loadMoreRef = useRef<HTMLDivElement>(null)
 
   const getTieColor = () => getThemeColor(theme.colorTheme)
 
@@ -108,16 +112,19 @@ export function NotificationsModal({ open, onOpenChange, userRole, secondaryRole
 
         const readIds = await getReadNotificationIds(userId)
         const all = await getArticles()
-        const filtered = all.filter((article) => {
-          if (!article.is_published || !Array.isArray(article.allowed_roles)) return false
-          const assignedRoles = getAssignedRoles(userRole, secondaryRole)
-          if (assignedRoles.includes("Администратор")) assignedRoles.push("Руководство")
-          if (assignedRoles.includes("Тех. Администратор")) return true
-          return assignedRoles.some((role) => article.allowed_roles.includes(role))
-        })
+        const assignedRoles = getAssignedRoles(userRole, secondaryRole)
+        if (assignedRoles.includes("Администратор")) assignedRoles.push("Руководство")
+        const filtered = all
+          .filter((article) => {
+            if (!article.is_published || !Array.isArray(article.allowed_roles)) return false
+            if (assignedRoles.includes("Тех. Администратор")) return true
+            return assignedRoles.some((role) => article.allowed_roles.includes(role))
+          })
+          .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))
         const unread = filtered.filter((article) => !readIds.has(String(article.id)))
 
         if (cancelled) return
+        setVisibleCount(NOTIFICATIONS_PAGE_SIZE)
         setArticles(filtered)
         onUnreadChange?.(unread.length)
 
@@ -163,6 +170,23 @@ export function NotificationsModal({ open, onOpenChange, userRole, secondaryRole
       cancelled = true
     }
   }, [open, userRole, secondaryRole, refreshKey, userId, onUnreadChange])
+
+  useEffect(() => {
+    const target = loadMoreRef.current
+    const root = scrollContainerRef.current
+    if (!open || isLoading || !target || !root || visibleCount >= articles.length) return
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setVisibleCount((count) => Math.min(count + NOTIFICATIONS_PAGE_SIZE, articles.length))
+        }
+      },
+      { root, rootMargin: "160px" },
+    )
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [open, isLoading, visibleCount, articles.length])
 
   const getAuthorBlock = (article: Article) => {
     const isFaction = article.author_name === "Группа РЖД"
@@ -218,6 +242,7 @@ export function NotificationsModal({ open, onOpenChange, userRole, secondaryRole
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        ref={scrollContainerRef}
         className={`max-w-xl w-full max-h-[80vh] overflow-y-auto rounded-2xl border-2 ${
           theme.mode === "dark" ? "bg-[#0f1419] border-white/10 text-white" : "bg-white border-gray-200 text-gray-900"
         }`}
@@ -273,7 +298,7 @@ export function NotificationsModal({ open, onOpenChange, userRole, secondaryRole
             </div>
           )}
 
-          {!isLoading && articles.map((article) => (
+          {!isLoading && articles.slice(0, visibleCount).map((article) => (
             <div
               key={article.id}
               className={`p-4 rounded-xl border-2 ${
@@ -319,6 +344,11 @@ export function NotificationsModal({ open, onOpenChange, userRole, secondaryRole
               </div>
             </div>
           ))}
+          {!isLoading && visibleCount < articles.length && (
+            <div ref={loadMoreRef} role="status" aria-live="polite" className="py-3 text-center text-xs text-muted-foreground">
+              Прокрутите, чтобы загрузить следующие уведомления
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>

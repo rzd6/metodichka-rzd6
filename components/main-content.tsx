@@ -47,7 +47,7 @@ function MainContentInner() {
   }, [])
 
   const DEFAULT_BACKGROUND =
-    "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/sapsan-bridge-P2tdAk8LEJIgwJMoqXjcGPvLxnyjps.jpg"
+    "https://i.imgur.com/lkLmQTq.jpeg"
 
   // Load custom background from localStorage on mount + listen for updates
   useEffect(() => {
