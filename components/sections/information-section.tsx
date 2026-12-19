@@ -940,7 +940,7 @@ function VehiclesSection({ getTieColor, theme, userRole }: any) {
                   style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                 >
                   <Image
-                    src="https://cdn.imgchest.com/files/6d84c24ecfa9.png"
+                    src="https://i.imgur.com/ROzElB1.jpeg"
                     alt="ЗИЛ-131"
                     width={1200}
                     height={800}
@@ -960,7 +960,7 @@ function VehiclesSection({ getTieColor, theme, userRole }: any) {
                   </p>
                   <ul className={`text-sm space-y-1 ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
                     <li>- Разгон до максимальной скорости - 10,7 сек.</li>
-                    <li>- Макс. скорость - 81 км/ч.</li>
+                    <li>- Макс. скорость - 80 км/ч.</li>
                     <li>- Вместительность - 2 места.</li>
                     <li>- В автопарке - 2 единицы.</li>
                   </ul>
@@ -985,7 +985,7 @@ function VehiclesSection({ getTieColor, theme, userRole }: any) {
                   style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                 >
                   <Image
-                    src="https://cdn.imgchest.com/files/8c72115f4f46.png"
+                    src="https://i.imgur.com/k3BC6tX.jpeg"
                     alt='УАЗ-3309 "Буханка"'
                     width={1200}
                     height={800}
@@ -1031,7 +1031,7 @@ function VehiclesSection({ getTieColor, theme, userRole }: any) {
                     style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                   >
                     <Image
-                      src="https://cdn.imgchest.com/files/337ff413e6ea.png"
+                      src="https://i.imgur.com/GFxoqCM.jpeg"
                       alt='УАЗ-3163 "Патриот"'
                       width={1200}
                       height={800}
@@ -1075,7 +1075,7 @@ function VehiclesSection({ getTieColor, theme, userRole }: any) {
                     style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                   >
                     <Image
-                      src="https://cdn.imgchest.com/files/152d0879b34a.png"
+                      src="https://i.imgur.com/5r8QnNY.jpeg"
                       alt='ПАЗ-320405-04 "Вектор Next"'
                       width={1200}
                       height={800}
@@ -1140,7 +1140,7 @@ function RollingStockSection({ getTieColor, theme }: any) {
                     style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                   >
                     <Image
-                      src="https://cdn.imgchest.com/files/4a7c657c9208.png"
+                      src="https://i.imgur.com/3FY6fXo.jpeg"
                       alt="Тепловоз ТЭП70БС"
                       width={1200}
                       height={800}
@@ -1182,7 +1182,7 @@ function RollingStockSection({ getTieColor, theme }: any) {
                     style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                   >
                     <Image
-                      src="https://cdn.imgchest.com/files/be2cc42c32bb.png"
+                      src="https://i.imgur.com/2LgDKFb.jpeg"
                       alt="Электровоз ЭП1"
                       width={1200}
                       height={800}
@@ -1223,7 +1223,7 @@ function RollingStockSection({ getTieColor, theme }: any) {
                     style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                   >
                     <Image
-                      src="https://cdn.imgchest.com/files/323bdf4890a0.png"
+                      src="https://i.imgur.com/qRJcHn2.jpeg"
                       alt="Паровоз ЛВ"
                       width={1200}
                       height={800}
@@ -1271,7 +1271,7 @@ function RollingStockSection({ getTieColor, theme }: any) {
                     style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                   >
                     <Image
-                      src="https://cdn.imgchest.com/files/2bbada2496f2.png"
+                      src="https://i.imgur.com/JJOEToU.jpeg"
                       alt="Плацкартный вагон модели 61-4516"
                       width={1200}
                       height={800}
@@ -1310,7 +1310,7 @@ function RollingStockSection({ getTieColor, theme }: any) {
                     style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                   >
                     <Image
-                      src="https://cdn.imgchest.com/files/b3c97a673a44.png"
+                      src="https://i.imgur.com/Gf4Ufkw.jpeg"
                       alt="Купейный вагон модели 61-4529"
                       width={1200}
                       height={800}
@@ -1349,7 +1349,7 @@ function RollingStockSection({ getTieColor, theme }: any) {
                     style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
                   >
                     <Image
-                      src="https://cdn.imgchest.com/files/7d3f6c45c783.png"
+                      src="https://i.imgur.com/h4Qc0Nr.jpeg"
                       alt="Сидячий вагон модели 61-4458"
                       width={1200}
                       height={800}
@@ -1776,7 +1776,7 @@ function OfficesSection({ getTieColor, theme }: any) {
               style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
             >
               <Image
-                src="https://cdn.imgchest.com/files/da1ce363a965.png"
+                src="https://i.imgur.com/jDUepms.png"
                 alt="Распределение кабинетов"
                 width={1200}
                 height={800}
@@ -1799,7 +1799,7 @@ function OfficesSection({ getTieColor, theme }: any) {
               style={{ borderColor: theme.mode === "dark" ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)" }}
             >
               <Image
-                src="https://cdn.imgchest.com/files/53deef00cdb8.png"
+                src="https://i.imgur.com/GTHWJ22.jpeg"
                 alt="Комната отдыха"
                 width={1200}
                 height={800}
