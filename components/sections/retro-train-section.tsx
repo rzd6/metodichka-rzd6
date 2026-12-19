@@ -216,7 +216,7 @@ export function RetroTrainSection() {
                 </h3>
                 <div className="rounded-xl overflow-hidden border-2" style={{ borderColor: getTieColor() + "30" }}>
                   <Image
-                    src="/images/design-mode/locomotive.png"
+                    src="https://i.imgur.com/MmVFnKK.jpeg"
                     alt="Паровоз ЛВ-0182"
                     width={800}
                     height={450}
@@ -257,7 +257,7 @@ export function RetroTrainSection() {
                 </h3>
                 <div className="rounded-xl overflow-hidden border-2" style={{ borderColor: getTieColor() + "30" }}>
                   <Image
-                    src="/images/design-mode/passenger-car.png"
+                    src="https://i.imgur.com/h4Qc0Nr.jpeg"
                     alt="Пассажирский вагон"
                     width={800}
                     height={450}
@@ -686,7 +686,7 @@ export function RetroTrainSection() {
 
               <div className="rounded-xl overflow-hidden border-2" style={{ borderColor: getTieColor() + "30" }}>
                 <Image
-                  src="/images/design-mode/speed-regulations.jpg"
+                  src="https://i.imgur.com/UCTh31I.jpeg"
                   alt="Скоростной регламент"
                   width={800}
                   height={800}
