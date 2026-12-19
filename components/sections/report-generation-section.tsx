@@ -236,8 +236,26 @@ function getEvidenceRule(activityType: string, title: string, screenshots: Scree
   if (normalized.includes("автономн")) return { min: 1, max: 2, label: "1–2 (сдача поезда / выезд из депо и сдача поезда)" }
   if (normalized.includes("сопровожд") || normalized.includes("рейс с диспетчером")) return { min: 2, max: 2, label: "2 (доклады о рейсе)" }
   if (normalized.includes("лекц") || normalized.includes("трениров")) return { min: 2, max: 2, label: "2 (начало и конец)" }
-  if (normalized.includes("мероприят")) return { min: 3, max: 3, label: "3 (начало, середина и конец)" }
+  if (normalized.includes("мероприят")) return { min: 2, max: 2, label: "2 (начало и конец)" }
   return null
+}
+
+function formatOpenInterviewTitle(screenshots: ScreenshotAnalysisItem[]): string | null {
+  const timedScreenshots = screenshots
+    .filter((item): item is ScreenshotAnalysisItem & { capturedDate: string; capturedTime: string } => Boolean(item.capturedDate && item.capturedTime))
+    .sort((left, right) => `${left.capturedDate}T${left.capturedTime}`.localeCompare(`${right.capturedDate}T${right.capturedTime}`))
+  const first = timedScreenshots[0]
+  const last = timedScreenshots[timedScreenshots.length - 1]
+  if (!first || !last) return null
+
+  const formatDate = (value: string) => {
+    const [year, month, day] = value.split("-")
+    return `${day}.${month}.${year}`
+  }
+  const dateAndRange = first.capturedDate === last.capturedDate
+    ? `${formatDate(first.capturedDate)} | ${first.capturedTime}-${last.capturedTime}`
+    : `${formatDate(first.capturedDate)} ${first.capturedTime} – ${formatDate(last.capturedDate)} ${last.capturedTime}`
+  return dateAndRange
 }
 
 function getEvidenceUploadScreenshots(activityType: string, title: string, screenshots: ScreenshotAnalysisItem[]) {
@@ -1431,7 +1449,9 @@ export function ReportGenerationSection() {
           titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1)
         }
         const bestTitle = [...titleCounts.entries()].sort((left, right) => right[1] - left[1])[0]?.[0]
-        activityTitlesByGroup.set(groupId, bestTitle ?? "")
+        const isOpenInterview = groupItems.some((item) => item.activityType.toLowerCase().includes("открытое собеседован"))
+        const openInterviewTitle = isOpenInterview ? formatOpenInterviewTitle(groupItems) : null
+        activityTitlesByGroup.set(groupId, openInterviewTitle ?? bestTitle ?? "")
         mergedGroupSizes.set(groupId, groupItems.length)
         groupItems.forEach((item, index) => mergedShotNumbers.set(item.index, index + 1))
       }
@@ -4982,7 +5002,7 @@ export function ReportGenerationSection() {
                               {groupIndex + 1}. {group.activityType} — {group.activityTitle || "Название не распознано — впишите вручную"}
                             </p>
                             <p className="text-xs text-muted-foreground">
-                              Загружено кадров: {group.screenshots.length}{evidenceRule ? ` · ${evidenceScreenshots.length < group.screenshots.length ? `для отчёта будут использованы ${evidenceScreenshots.length} из них` : `нужно ${evidenceRule.label}`}` : ""}
+                              Загружено кадров: {group.screenshots.length}{evidenceRule ? ` · ${evidenceScreenshots.length < group.screenshots.length ? `для отчёта: ${evidenceRule.label}` : `нужно ${evidenceRule.label}`}` : ""}
                             </p>
                             {isGroupIncomplete && (
                               <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
