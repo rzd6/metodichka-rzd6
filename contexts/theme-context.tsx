@@ -31,7 +31,7 @@ interface ThemeContextType {
 
 const defaultTheme: Theme = {
   background:
-    "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/sapsan-bridge-P2tdAk8LEJIgwJMoqXjcGPvLxnyjps.jpg",
+    "https://i.imgur.com/lkLmQTq.jpeg",
   colorTheme: "#d32f2f",
   fontFamily: "sans",
   fontSize: "medium",
