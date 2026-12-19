@@ -1187,7 +1187,7 @@ export function ReportGenerationSection() {
       if (batchFiles.length === 0) throw new Error("Не удалось подготовить пакет изображений для AI-проверки.")
       batches.push({ files: batchFiles, startIndex })
       if (index >= files.length) break
-      startIndex += Math.max(1, batchFiles.length - 2)
+      startIndex += Math.max(1, batchFiles.length - 1)
     }
 
     return batches
@@ -1229,28 +1229,54 @@ export function ReportGenerationSection() {
       }
       setAnalysisProgress({ completed: 0, total: batches.length })
 
-      const requestAnalysis = async (files: File[]) => {
-        const formData = new FormData()
-        files.forEach((file) => formData.append("screenshots", file, file.name))
-        let response: Response | null = null
-        let result: any = {}
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          try {
-            response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
-          } catch (error) {
-            if (attempt === 2) throw error
-            await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1200))
-            continue
+      type BatchAnalysisResult = {
+        week: { start: string; end: string } | null
+        screenshots: Omit<ScreenshotAnalysisItem, "file">[]
+        failedFiles: { index: number; message: string }[]
+      }
+      const requestAnalysis = async (files: File[]): Promise<BatchAnalysisResult> => {
+        const requestChunk = async (chunk: File[], startIndex: number): Promise<BatchAnalysisResult> => {
+          let lastError = "Ошибка соединения"
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const formData = new FormData()
+            chunk.forEach((file) => formData.append("screenshots", file, file.name))
+            try {
+              const response = await fetch("/api/analyze-report-screenshots", { method: "POST", body: formData })
+              const result = await response.json().catch(() => ({}))
+              if (response.ok && Array.isArray(result.screenshots) && result.screenshots.length === chunk.length) {
+                return {
+                  week: result.week,
+                  screenshots: result.screenshots.map((item: Omit<ScreenshotAnalysisItem, "file">) => ({
+                    ...item,
+                    index: item.index + startIndex,
+                  })),
+                  failedFiles: [],
+                }
+              }
+              lastError = result.error || (response.ok ? "ИИ вернул не все изображения в пакете." : `HTTP ${response.status}`)
+              if (![429, 502, 503, 504].includes(response.status) || attempt === 2) break
+            } catch (error) {
+              lastError = error instanceof Error ? error.message : "Ошибка соединения"
+              if (attempt === 2) break
+            }
+            await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500))
           }
-          result = await response.json().catch(() => ({}))
-          if (![429, 503].includes(response.status) || attempt === 2) break
-          await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1800))
+
+          if (chunk.length === 1) {
+            return { week: null, screenshots: [], failedFiles: [{ index: startIndex, message: lastError }] }
+          }
+
+          const midpoint = Math.ceil(chunk.length / 2)
+          const firstHalf = await requestChunk(chunk.slice(0, midpoint), startIndex)
+          const secondHalf = await requestChunk(chunk.slice(midpoint), startIndex + midpoint)
+          return {
+            week: firstHalf.week ?? secondHalf.week,
+            screenshots: [...firstHalf.screenshots, ...secondHalf.screenshots],
+            failedFiles: [...firstHalf.failedFiles, ...secondHalf.failedFiles],
+          }
         }
-        if (!response?.ok) throw new Error(result.error || `HTTP ${response?.status ?? "ошибка соединения"}`)
-        if (!Array.isArray(result.screenshots) || result.screenshots.length !== files.length) {
-          throw new Error("ИИ вернул не все изображения в пакете.")
-        }
-        return result as { week: { start: string; end: string }; screenshots: Omit<ScreenshotAnalysisItem, "file">[] }
+
+        return requestChunk(files, 0)
       }
 
       const compressContextFiles = async (files: File[], maxDimension: number, quality: number) => Promise.all(files.map(async (file) => {
@@ -1268,13 +1294,19 @@ export function ReportGenerationSection() {
       }))
 
       let completedBatches = 0
-      const failedBatches: string[] = []
+      const analysisWarnings: string[] = []
+      const failedFileErrors = new Map<number, string>()
       const interviewShotIndexes = new Set<number>()
       for (const [batchIndex, batch] of batches.entries()) {
         try {
           const result = await requestAnalysis(batch.files)
+          for (const failedFile of result.failedFiles) {
+            const index = batch.startIndex + failedFile.index
+            if (!screenshotByIndex.has(index)) failedFileErrors.set(index, failedFile.message)
+          }
           for (const item of result.screenshots) {
             const index = batch.startIndex + item.index
+            failedFileErrors.delete(index)
             const groupId = `run-${analysisRunId}-batch-${batchIndex}-${item.groupId}`
             const previousGroupId = groupByScreenshotIndex.get(index)
             if (previousGroupId) joinGroups(previousGroupId, groupId)
@@ -1287,7 +1319,7 @@ export function ReportGenerationSection() {
           }
           analysisWeek ??= result.week
         } catch (error) {
-          failedBatches.push(`Пакет ${batchIndex + 1}: ${error instanceof Error ? error.message : "ошибка анализа"}`)
+          analysisWarnings.push(`Пакет ${batchIndex + 1}: ${error instanceof Error ? error.message : "ошибка анализа"}`)
         } finally {
           completedBatches += 1
           setAnalysisProgress({ completed: completedBatches, total: batches.length })
@@ -1328,6 +1360,9 @@ export function ReportGenerationSection() {
           }
 
           const result = await requestAnalysis(preparedContext)
+          if (result.failedFiles.length > 0) {
+            analysisWarnings.push(`Контекст собеседования от кадра ${startIndex + 1}: не удалось разобрать ${result.failedFiles.length} кадр(а)`)
+          }
           for (const item of result.screenshots) {
             const index = startIndex + item.index
             const groupId = `run-${analysisRunId}-interview-${interviewIndex}-${item.groupId}`
@@ -1339,12 +1374,19 @@ export function ReportGenerationSection() {
           }
           analysisWeek ??= result.week
         } catch (error) {
-          failedBatches.push(`Контекст собеседования от кадра ${startIndex + 1}: ${error instanceof Error ? error.message : "ошибка анализа"}`)
+          analysisWarnings.push(`Контекст собеседования от кадра ${startIndex + 1}: ${error instanceof Error ? error.message : "ошибка анализа"}`)
         } finally {
           completedBatches += 1
           setAnalysisProgress({ completed: completedBatches, total: batches.length + interviewStarts.length })
         }
       }
+
+      const failedBatches = [
+        ...analysisWarnings,
+        ...[...failedFileErrors.entries()]
+          .filter(([index]) => !screenshotByIndex.has(index))
+          .map(([index, message]) => `Скриншот «${imageFiles[index]?.name ?? `№${index + 1}`}»: ${message}`),
+      ]
 
       if (!analysisWeek || screenshotByIndex.size === 0) {
         if (previousAnalysis) {
@@ -1537,7 +1579,10 @@ export function ReportGenerationSection() {
       setScreenshotAnalysis((current) => {
         if (!current) return null
         const groups = current.groups.filter((item) => item.id !== group.id)
-        return groups.length > 0 ? { ...current, groups } : null
+        const screenshots = current.screenshots.filter((item) => item.groupId !== group.id)
+        return groups.length > 0 || current.unprocessedFiles?.length
+          ? { ...current, groups, screenshots }
+          : null
       })
       setPendingFiles((current) => current.filter((file) => !group.screenshots.some((item) => item.file === file)))
       if (screenshotAnalysis.groups.length === 1 && (screenshotAnalysis.unprocessedFiles?.length ?? 0) === 0) {
@@ -2804,7 +2849,7 @@ export function ReportGenerationSection() {
     setTimeout(() => setIsCopied(false), 2000)
     toast({
       title: "Скопировано",
-      description: "Отчёт скопирован в буфер обмена",
+      description: "Отчё�� скопирован в буфер обмена",
     })
   }
 
@@ -4820,7 +4865,17 @@ export function ReportGenerationSection() {
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files?.length) {
-                      setPendingFiles((current) => [...current, ...Array.from(e.target.files ?? [])])
+                      const addedFiles = Array.from(e.target.files)
+                      setPendingFiles((current) => [...current, ...addedFiles])
+                      setScreenshotAnalysis((current) => current
+                        ? {
+                            ...current,
+                            unprocessedFiles: [
+                              ...(current.unprocessedFiles ?? []),
+                              ...addedFiles.filter((file) => file.type.startsWith("image/")),
+                            ],
+                          }
+                        : current)
                     }
                     e.target.value = ""
                   }}
@@ -4917,9 +4972,8 @@ export function ReportGenerationSection() {
                     const reviewFlags = getScreenshotReviewFlags(evidenceScreenshots, group.expectedShots, screenshotAnalysis.week)
                     const evidenceRule = getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)
                     const isCountIncomplete = Boolean(evidenceRule && evidenceScreenshots.length < evidenceRule.min)
-                    const isGroupIncomplete = !analysisCoversPending || !isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots)
+                    const isGroupIncomplete = !isEvidenceCountValid(group.activityType, group.activityTitle, group.screenshots)
                     const premiumEstimate = getPremiumEstimateForGroup(group, groupIndex)
-                    const analysisMatchesPending = analysisCoversPending
                     return (
                       <article key={group.id} className="rounded-lg border bg-background/70 p-3">
                         <div className="flex flex-col gap-3">
@@ -4945,7 +4999,7 @@ export function ReportGenerationSection() {
                               type="button"
                               size="sm"
                               onClick={() => void uploadScreenshotGroup(group)}
-                              disabled={isUploading || isUploadingAnalyzedGroups || Boolean(uploadingScreenshotGroupId) || !group.activityType || !group.activityTitle.trim() || isGroupIncomplete || !analysisMatchesPending}
+                              disabled={isUploading || isUploadingAnalyzedGroups || Boolean(uploadingScreenshotGroupId) || !group.activityType || !group.activityTitle.trim() || isGroupIncomplete}
                               className="flex-1 text-white sm:flex-none"
                               style={{ backgroundColor: getTieColor() }}
                             >
