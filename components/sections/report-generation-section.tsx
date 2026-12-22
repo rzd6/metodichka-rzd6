@@ -236,7 +236,7 @@ function getEvidenceRule(activityType: string, title: string, screenshots: Scree
   if (normalized.includes("автономн")) return { min: 1, max: 2, label: "1–2 (сдача поезда / выезд из депо и сдача поезда)" }
   if (normalized.includes("сопровожд") || normalized.includes("рейс с диспетчером")) return { min: 2, max: 2, label: "2 (доклады о рейсе)" }
   if (normalized.includes("лекц") || normalized.includes("трениров")) return { min: 2, max: 2, label: "2 (начало и конец)" }
-  if (normalized.includes("мероприят")) return { min: 2, max: 2, label: "2 (начало и конец)" }
+  if (normalized.includes("мероприят")) return { min: 3, max: 3, label: "3 (начало, середина и конец)" }
   return null
 }
 
