@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { groq } from "@ai-sdk/groq"
+import { google } from "@ai-sdk/google"
 import { generateText, Output } from "ai"
 import { z } from "zod"
 import { getSupabaseServer } from "@/lib/supabase-server"
@@ -203,15 +203,55 @@ function responseError(error: unknown, status = 400) {
   return NextResponse.json({ error: error instanceof Error ? error.message : "Не удалось выполнить запрос" }, { status })
 }
 
+const GEMINI_MODEL_ORDER = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"] as const
+
+function getProviderStatus(error: unknown) {
+  const pending: unknown[] = [error]
+  const visited = new Set<object>()
+
+  while (pending.length > 0) {
+    const current = pending.pop()
+    if (typeof current !== "object" || current === null || visited.has(current)) continue
+    visited.add(current)
+
+    const details = current as Record<string, unknown>
+    if (typeof details.statusCode === "number") return details.statusCode
+    if (typeof details.status === "number") return details.status
+    pending.push(details.cause, details.lastError)
+    if (Array.isArray(details.errors)) pending.push(...details.errors)
+  }
+
+  return undefined
+}
+
 async function generateBioReview(system: string, prompt: string) {
-  const result = await generateText({
-    model: groq("openai/gpt-oss-120b"),
-    output: Output.object({ schema: analysisSchema }),
-    system,
-    prompt,
-    maxRetries: 1,
-  })
-  return result.output
+  let lastError: unknown
+
+  for (const [index, modelId] of GEMINI_MODEL_ORDER.entries()) {
+    try {
+      const result = await generateText({
+        model: google(modelId),
+        output: Output.object({ schema: analysisSchema }),
+        system,
+        prompt,
+        maxRetries: 0,
+      })
+      return result.output
+    } catch (error) {
+      const status = getProviderStatus(error)
+      if (status !== 429 && status !== 503) throw error
+      lastError = error
+      if (index === GEMINI_MODEL_ORDER.length - 1) throw error
+      console.warn("[api/rp-bio-reviews] Gemini model unavailable; switching models", {
+        modelId,
+        nextModel: GEMINI_MODEL_ORDER[index + 1],
+        status,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+    }
+  }
+
+  throw lastError
 }
 
 export async function GET(request: NextRequest) {
@@ -368,8 +408,18 @@ export async function POST(request: NextRequest) {
       ].join("\n")
       ai = await generateBioReview(system, reviewPrompt)
     } catch (error) {
-      console.error("[api/rp-bio-reviews] Groq review failed", error)
-      return responseError(new Error("Не удалось завершить AI-проверку. Попробуйте позже."), 502)
+      console.error("[api/rp-bio-reviews] Gemini review failed", error)
+      const providerStatus = getProviderStatus(error)
+      if (providerStatus === 429) {
+        return responseError(new Error("Gemini временно ограничил частоту проверок. Попробуйте позже."), 429)
+      }
+      if (providerStatus === 401 || providerStatus === 403) {
+        return responseError(new Error("Gemini отклонил запрос. Проверьте доступ GOOGLE_GENERATIVE_AI_API_KEY к Gemini API."), 503)
+      }
+      if (providerStatus === 503) {
+        return responseError(new Error("Модели Gemini сейчас перегружены. Попробуйте позже."), 503)
+      }
+      return responseError(new Error("Gemini не смог завершить AI-проверку. Повторите попытку позже."), 502)
     }
 
     const id = crypto.randomUUID()
