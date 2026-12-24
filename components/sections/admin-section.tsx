@@ -108,21 +108,34 @@ export function AdminSection() {
   const [deleteConfirmUser, setDeleteConfirmUser] = useState<User | null>(null)
   const [copiedVkId, setCopiedVkId] = useState<string | null>(null)
   const [employeeMediaLinks, setEmployeeMediaLinks] = useState<Record<string, EmployeeMediaLinkInfo>>({})
+  const [sheetEmployeeKeys, setSheetEmployeeKeys] = useState<Set<string> | null>(null)
   const vkDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const newVkDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const applyEmployeeMediaPayload = useCallback((json: any) => {
+    if (!json?.success || !json.employees || typeof json.employees !== "object") return
+    setEmployeeMediaLinks(json.employees)
+    if (Array.isArray(json.sheetEmployees)) {
+      setSheetEmployeeKeys(
+        new Set(
+          json.sheetEmployees
+            .map((nickname: unknown) => String(nickname ?? "").trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      )
+    }
+  }, [])
 
   const loadEmployeeMediaLinks = useCallback(async () => {
     try {
       const res = await fetch("/api/employee-media-links", { cache: "no-store" })
       if (!res.ok) return
       const json = await res.json().catch(() => null)
-      if (json?.success && json.employees && typeof json.employees === "object") {
-        setEmployeeMediaLinks(json.employees)
-      }
+      applyEmployeeMediaPayload(json)
     } catch {
       // Кнопки останутся в состоянии «нет данных» до следующей попытки.
     }
-  }, [])
+  }, [applyEmployeeMediaPayload])
 
   const loadUsers = useCallback(async (silent = false, refreshVk = false) => {
     if (!silent) setIsLoading(true)
@@ -138,9 +151,7 @@ export function AdminSection() {
       const mediaRes = await mediaPromise
       if (mediaRes?.ok) {
         const mediaJson = await mediaRes.json().catch(() => null)
-        if (mediaJson?.success && mediaJson.employees && typeof mediaJson.employees === "object") {
-          setEmployeeMediaLinks(mediaJson.employees)
-        }
+        applyEmployeeMediaPayload(mediaJson)
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const json = await res.json()
@@ -155,7 +166,7 @@ export function AdminSection() {
     setCurrentUser(current)
     if (!silent) setIsLoading(false)
     else setIsRefreshing(false)
-  }, [])
+  }, [applyEmployeeMediaPayload])
 
   useEffect(() => {
     loadUsers()
@@ -1352,7 +1363,14 @@ export function AdminSection() {
 
                         <div className="flex gap-1.5 ml-auto flex-shrink-0">
                           {(() => {
-                            const media = employeeMediaLinks[(user.nickname ?? "").trim().toLowerCase()]
+                            const nicknameKey = (user.nickname ?? "").trim().toLowerCase()
+                            const media = employeeMediaLinks[nicknameKey]
+                            // Сотрудники вне таблицы (например, только администраторы)
+                            // не должны видеть кнопки медиа и заглушки с восклицательным знаком.
+                            const isSheetEmployee = sheetEmployeeKeys
+                              ? sheetEmployeeKeys.has(nicknameKey)
+                              : media !== undefined
+                            if (!isSheetEmployee) return null
                             const hasMedicalCard = Boolean(media?.medicalCardUrl)
                             const hasDocuments = Boolean(media?.hasDocuments && media?.documentsFolderUrl)
                             const buttonClass = `h-8 w-8 p-0 ${theme.mode === "dark" ? "border-white/20 hover:bg-white/5" : "border-gray-300 hover:bg-gray-50"}`
