@@ -28,6 +28,9 @@ import {
   RefreshCw,
   Loader2,
   ClipboardList,
+  HeartPulse,
+  FolderOpen,
+  AlertTriangle,
 } from "lucide-react"
 import { BuiltinSectionsTab } from "@/components/sections/builtin-sections-tab"
 import { StaffAuditTab, logStaffAction } from "@/components/sections/staff-audit-tab"
@@ -46,6 +49,13 @@ import Image from "next/image"
 import { getThemeColor } from "@/lib/theme-utils"
 import { getAvatarFilterFromColor } from "@/lib/color-utils"
 import { triggerEmployeeMediaSync } from "@/lib/trigger-employee-media-sync"
+
+interface EmployeeMediaLinkInfo {
+  medicalCardUrl: string | null
+  documentsFolderUrl: string | null
+  documentCount: number
+  hasDocuments: boolean
+}
 
 function getCurrentUser() {
   if (typeof window === "undefined") return null
@@ -97,8 +107,22 @@ export function AdminSection() {
   const [vkResolveError, setVkResolveError] = useState("")
   const [deleteConfirmUser, setDeleteConfirmUser] = useState<User | null>(null)
   const [copiedVkId, setCopiedVkId] = useState<string | null>(null)
+  const [employeeMediaLinks, setEmployeeMediaLinks] = useState<Record<string, EmployeeMediaLinkInfo>>({})
   const vkDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const newVkDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const loadEmployeeMediaLinks = useCallback(async () => {
+    try {
+      const res = await fetch("/api/employee-media-links", { cache: "no-store" })
+      if (!res.ok) return
+      const json = await res.json().catch(() => null)
+      if (json?.success && json.employees && typeof json.employees === "object") {
+        setEmployeeMediaLinks(json.employees)
+      }
+    } catch {
+      // Кнопки останутся в состоянии «нет данных» до следующей попытки.
+    }
+  }, [])
 
   const loadUsers = useCallback(async (silent = false, refreshVk = false) => {
     if (!silent) setIsLoading(true)
@@ -107,7 +131,17 @@ export function AdminSection() {
   try {
   await fetch("/api/sync-from-sheets", { cache: "no-store" }).catch(() => undefined)
       triggerEmployeeMediaSync()
+      const mediaPromise = (!silent || refreshVk)
+        ? fetch("/api/employee-media-links", { cache: "no-store" }).catch(() => null)
+        : Promise.resolve(null)
       const res = await fetch(`/api/users?hydrate_vk=1${refreshVk ? "&refresh_vk=1" : ""}`, { headers: { "Content-Type": "application/json" }, cache: "no-store" })
+      const mediaRes = await mediaPromise
+      if (mediaRes?.ok) {
+        const mediaJson = await mediaRes.json().catch(() => null)
+        if (mediaJson?.success && mediaJson.employees && typeof mediaJson.employees === "object") {
+          setEmployeeMediaLinks(mediaJson.employees)
+        }
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const json = await res.json()
       if (!Array.isArray(json.data)) throw new Error("no data")
@@ -129,12 +163,17 @@ export function AdminSection() {
     const handleUserDataUpdate = () => {
       loadUsers(true)
     }
+    const handleMediaSyncFinished = () => {
+      void loadEmployeeMediaLinks()
+    }
     window.addEventListener("userDataUpdated", handleUserDataUpdate)
+    window.addEventListener("employeeMediaSyncFinished", handleMediaSyncFinished)
 
     return () => {
       window.removeEventListener("userDataUpdated", handleUserDataUpdate)
+      window.removeEventListener("employeeMediaSyncFinished", handleMediaSyncFinished)
     }
-  }, [loadUsers])
+  }, [loadUsers, loadEmployeeMediaLinks])
 
 
   const isCurrentTechAdmin = () =>
@@ -1312,6 +1351,62 @@ export function AdminSection() {
                         </div>
 
                         <div className="flex gap-1.5 ml-auto flex-shrink-0">
+                          {(() => {
+                            const media = employeeMediaLinks[(user.nickname ?? "").trim().toLowerCase()]
+                            const hasMedicalCard = Boolean(media?.medicalCardUrl)
+                            const hasDocuments = Boolean(media?.hasDocuments && media?.documentsFolderUrl)
+                            const buttonClass = `h-8 w-8 p-0 ${theme.mode === "dark" ? "border-white/20 hover:bg-white/5" : "border-gray-300 hover:bg-gray-50"}`
+                            return (
+                              <>
+                                {hasMedicalCard ? (
+                                  <Button
+                                    asChild
+                                    variant="outline"
+                                    size="sm"
+                                    title="Открыть медкарту"
+                                    className={buttonClass}
+                                  >
+                                    <a href={media!.medicalCardUrl!} target="_blank" rel="noopener noreferrer">
+                                      <HeartPulse className="w-4 h-4 text-rose-500" />
+                                    </a>
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled
+                                    title="Медкарта не загружена"
+                                    className={`${buttonClass} disabled:opacity-100 cursor-not-allowed`}
+                                  >
+                                    <AlertTriangle className="w-4 h-4 text-amber-500" />
+                                  </Button>
+                                )}
+                                {hasDocuments ? (
+                                  <Button
+                                    asChild
+                                    variant="outline"
+                                    size="sm"
+                                    title="Открыть папку с документами"
+                                    className={buttonClass}
+                                  >
+                                    <a href={media!.documentsFolderUrl!} target="_blank" rel="noopener noreferrer">
+                                      <FolderOpen className="w-4 h-4 text-sky-500" />
+                                    </a>
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled
+                                    title={media?.documentsFolderUrl ? "В папке документов пока нет документов" : "Папка с документами не создана"}
+                                    className={`${buttonClass} disabled:opacity-100 cursor-not-allowed`}
+                                  >
+                                    <AlertTriangle className="w-4 h-4 text-amber-500" />
+                                  </Button>
+                                )}
+                              </>
+                            )
+                          })()}
                           {canGrantTechAdmin(user) && (
                             <Button
                               onClick={() => handleToggleTechAdmin(user)}

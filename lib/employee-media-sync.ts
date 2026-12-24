@@ -670,6 +670,26 @@ async function ensureEmployeeArchiveFolder(
 
 async function processEmployeeDocuments(employee: MediaEmployeeInput, ctx: SyncContext): Promise<void> {
   const nickname = employee.nickname.trim()
+  if (!nickname) return
+
+  const nicknameKey = folderKey(nickname)
+  const existingFolder = ctx.docsRootFolders.get(nicknameKey) ?? null
+  let folder: DriveFileInfo
+  if (existingFolder) {
+    folder = existingFolder
+  } else {
+    try {
+      folder = await ensureEmployeeDocumentsFolder(nickname, ctx)
+    } catch (error) {
+      const message = `Документы ${nickname}: не удалось создать папку на Диске (${errorMessage(error)})`
+      ctx.summary.warnings.push(message)
+      ctx.warn(`[employee-media-sync] ${message}`)
+      return
+    }
+  }
+
+  // Папка сотрудника должна существовать на Диске даже без ссылки или документов,
+  // чтобы недостающие документы было видно и можно было загрузить вручную.
   const link = normalizeUrl(employee.documentsUrl)
   if (!link) return
 
@@ -690,24 +710,8 @@ async function processEmployeeDocuments(employee: MediaEmployeeInput, ctx: SyncC
   }
 
   const digest = computeListingDigest(link, listing.items)
-  const nicknameKey = folderKey(nickname)
-  const existingFolder = ctx.docsRootFolders.get(nicknameKey) ?? null
-  if (existingFolder?.appProperties?.listingDigest === digest) {
+  if (folder.appProperties?.listingDigest === digest) {
     return
-  }
-
-  let folder: DriveFileInfo
-  if (existingFolder) {
-    folder = existingFolder
-  } else {
-    try {
-      folder = await ensureEmployeeDocumentsFolder(nickname, ctx)
-    } catch (error) {
-      const message = `Документы ${nickname}: не удалось создать папку на Диске (${errorMessage(error)})`
-      ctx.summary.warnings.push(message)
-      ctx.warn(`[employee-media-sync] ${message}`)
-      return
-    }
   }
 
   let children: DriveFileInfo[] = []
@@ -1015,6 +1019,90 @@ async function processMedicalCard(employee: MediaEmployeeInput, ctx: SyncContext
     ctx.summary.warnings.push(message)
     ctx.warn(`[employee-media-sync] ${message}`)
   }
+}
+
+// ─── Employee media links for the admin panel ─────────────────────────────────
+
+export interface EmployeeMediaLinkInfo {
+  medicalCardUrl: string | null
+  documentsFolderUrl: string | null
+  documentCount: number
+  hasDocuments: boolean
+}
+
+export interface EmployeeMediaLinksResult {
+  employees: Record<string, EmployeeMediaLinkInfo>
+  warnings: string[]
+}
+
+/**
+ * Lists medical cards and employee document folders from Google Drive.
+ * Keys are lowercased nicknames for case-insensitive matching in the UI.
+ */
+export async function fetchEmployeeMediaLinks(
+  options: { drive?: drive_v3.Drive } = {},
+): Promise<EmployeeMediaLinksResult> {
+  const drive = options.drive ?? getMediaDriveClient()
+  const warnings: string[] = []
+  const employees: Record<string, EmployeeMediaLinkInfo> = {}
+
+  const ensureEntry = (nickname: string) => {
+    const key = folderKey(nickname)
+    if (!key) return null
+    if (!employees[key]) {
+      employees[key] = {
+        medicalCardUrl: null,
+        documentsFolderUrl: null,
+        documentCount: 0,
+        hasDocuments: false,
+      }
+    }
+    return employees[key]
+  }
+
+  const [medicalChildren, documentsRootChildren] = await Promise.all([
+    listChildren(drive, MEDICAL_CARDS_FOLDER_ID),
+    listChildren(drive, DOCUMENTS_FOLDER_ID),
+  ])
+
+  const medicalFiles = medicalChildren
+    .filter((child) => !isFolder(child))
+    .sort((left, right) => String(right.modifiedTime ?? "").localeCompare(String(left.modifiedTime ?? "")))
+  for (const file of medicalFiles) {
+    const entry = ensureEntry(file.name)
+    if (!entry || entry.medicalCardUrl) continue
+    entry.medicalCardUrl = `https://drive.google.com/file/d/${encodeURIComponent(file.id)}/view`
+  }
+
+  const archiveRoot = documentsRootChildren.find(
+    (child) =>
+      isFolder(child) &&
+      (child.appProperties?.kind === "archived_employees_root" || child.name === ARCHIVE_FOLDER_NAME),
+  )
+  const employeeFolders = documentsRootChildren.filter((child) => {
+    if (!isFolder(child)) return false
+    if (archiveRoot && child.id === archiveRoot.id) return false
+    if (child.name === ARCHIVE_FOLDER_NAME) return false
+    if (child.appProperties?.kind === "media_sync_ocr_temp") return false
+    if (child.name.startsWith("_service_")) return false
+    return Boolean(child.name.trim())
+  })
+
+  await mapWithConcurrency(employeeFolders, 5, async (folder) => {
+    const entry = ensureEntry(folder.name)
+    if (!entry) return
+    entry.documentsFolderUrl = `https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`
+    try {
+      const children = await listChildren(drive, folder.id)
+      const documentCount = children.filter((child) => !isFolder(child)).length
+      entry.documentCount = documentCount
+      entry.hasDocuments = documentCount > 0
+    } catch (error) {
+      warnings.push(`Не удалось прочитать папку документов ${folder.name}: ${errorMessage(error)}`)
+    }
+  })
+
+  return { employees, warnings }
 }
 
 // ─── Archive employees that are no longer in the sheet ───────────────────────

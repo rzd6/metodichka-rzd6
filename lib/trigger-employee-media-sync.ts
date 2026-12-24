@@ -32,5 +32,8 @@ export function triggerEmployeeMediaSync(): void {
     .catch(() => undefined)
     .finally(() => {
       mediaSyncInFlight = false
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("employeeMediaSyncFinished"))
+      }
     })
 }
