@@ -45,6 +45,7 @@ import {
 import Image from "next/image"
 import { getThemeColor } from "@/lib/theme-utils"
 import { getAvatarFilterFromColor } from "@/lib/color-utils"
+import { triggerEmployeeMediaSync } from "@/lib/trigger-employee-media-sync"
 
 function getCurrentUser() {
   if (typeof window === "undefined") return null
@@ -105,6 +106,7 @@ export function AdminSection() {
     if (!silent) setUsersError(false)
   try {
   await fetch("/api/sync-from-sheets", { cache: "no-store" }).catch(() => undefined)
+      triggerEmployeeMediaSync()
       const res = await fetch(`/api/users?hydrate_vk=1${refreshVk ? "&refresh_vk=1" : ""}`, { headers: { "Content-Type": "application/json" }, cache: "no-store" })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const json = await res.json()
@@ -814,6 +816,7 @@ export function AdminSection() {
             onClick={async () => {
               setIsRefreshing(true)
               await fetch("/api/sync-from-sheets").catch(() => {})
+              triggerEmployeeMediaSync()
               await loadUsers(true, true)
             }}
             disabled={isRefreshing || isLoading}

@@ -13,6 +13,7 @@ import { DEV_LOGIN, DEV_VK_USER_ID, makeDevUser } from "@/lib/dev-account"
 import { useTheme } from "@/contexts/theme-context"
 import Image from "next/image"
 import { getAvatarFilterFromColor } from "@/lib/color-utils"
+import { triggerEmployeeMediaSync } from "@/lib/trigger-employee-media-sync"
 
 // VK ID разрешает только redirect URL, добавленные в настройках приложения.
 const VK_APP_ID = Number(process.env.NEXT_PUBLIC_VK_APP_ID || 54869340)
@@ -167,6 +168,7 @@ export default function LoginPage() {
     if (nickname !== DEV_LOGIN) {
       setLoadingStage("Обновляем данные сотрудников…")
       await fetch("/api/sync-from-sheets", { cache: "no-store" }).catch(() => undefined)
+      triggerEmployeeMediaSync()
     }
     setLoadingStage("Проверяем логин и пароль…")
 

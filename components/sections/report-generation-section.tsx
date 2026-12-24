@@ -739,6 +739,191 @@ const userProfile = {
   // Other profile properties if needed
 }
 
+type WeeklyReportSectionKey =
+  | "lecture"
+  | "training"
+  | "inter-faction"
+  | "field-event"
+  | "event"
+  | "tech-inspection"
+  | "prepared-event"
+  | "rp-event"
+  | "open-interview"
+  | "interview-help"
+  | "individual-interview"
+  | "exam"
+  | "autonomous-trip"
+  | "dispatcher-trip"
+  | "escort-trip"
+  | "duty"
+  | "other"
+
+interface WeeklyReportSectionDefinition {
+  key: WeeklyReportSectionKey
+  pluralLabel: string
+  singularLabel: string
+  omitTitleWhenSingle?: boolean
+}
+
+const WEEKLY_REPORT_SECTIONS: WeeklyReportSectionDefinition[] = [
+  { key: "lecture", pluralLabel: "Лекции", singularLabel: "Лекция" },
+  { key: "training", pluralLabel: "Тренировки", singularLabel: "Тренировка" },
+  { key: "inter-faction", pluralLabel: "Межфракционные мероприятия", singularLabel: "Межфракционное мероприятие" },
+  { key: "field-event", pluralLabel: "Выездные мероприятия", singularLabel: "Выездное мероприятие" },
+  { key: "event", pluralLabel: "Мероприятия", singularLabel: "Мероприятие" },
+  { key: "tech-inspection", pluralLabel: "Мероприятия по техническому осмотру поездов", singularLabel: "Мероприятие по техническому осмотру поездов" },
+  { key: "prepared-event", pluralLabel: "Заранее подготовленные мероприятия", singularLabel: "Заранее подготовленное мероприятие" },
+  { key: "rp-event", pluralLabel: "RP-мероприятия", singularLabel: "RP-мероприятие" },
+  { key: "open-interview", pluralLabel: "Открытые собеседования", singularLabel: "Открытое собеседование", omitTitleWhenSingle: true },
+  { key: "interview-help", pluralLabel: "Помощь в проведении открытых собеседований", singularLabel: "Помощь в проведении открытого собеседования", omitTitleWhenSingle: true },
+  { key: "individual-interview", pluralLabel: "Индивидуальные собеседования", singularLabel: "Индивидуальное собеседование" },
+  { key: "exam", pluralLabel: "Экзамены", singularLabel: "Экзамен" },
+  { key: "autonomous-trip", pluralLabel: "Автономные рейсы", singularLabel: "Автономный рейс" },
+  { key: "dispatcher-trip", pluralLabel: "Рейсы с диспетчером", singularLabel: "Рейс с диспетчером" },
+  { key: "escort-trip", pluralLabel: "Сопровождение рейсов", singularLabel: "Сопровождение рейса" },
+  { key: "duty", pluralLabel: "Дежурства", singularLabel: "Дежурство" },
+  { key: "other", pluralLabel: "Другое", singularLabel: "Другое" },
+]
+
+function normalizeGroupingText(value: string): string {
+  return value.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim()
+}
+
+function classifyWeeklyEntry(entry: WorkEntry): WeeklyReportSectionKey {
+  const type = normalizeGroupingText(entry.activityType)
+  const title = normalizeGroupingText(entry.title)
+
+  if (type.includes("помощь") && type.includes("собеседован")) return "interview-help"
+  if (type.includes("индивидуальн") && type.includes("собеседован")) return "individual-interview"
+  if (type.includes("открыт") && type.includes("собеседован")) return "open-interview"
+  if (type.includes("межфракцион")) return "inter-faction"
+  if (type.includes("выездн")) return "field-event"
+  if (type.includes("тех") && type.includes("осмотр")) return "tech-inspection"
+  if (type.includes("заранее подготовлен") || (type.includes("подготовлен") && type.includes("мероприят"))) return "prepared-event"
+  if (type.includes("rp-мероприят") || type.includes("rp мероприят")) return "rp-event"
+  if (type.includes("лекци")) return "lecture"
+  if (type.includes("трениров")) return "training"
+  if (type.includes("экзамен")) return "exam"
+  if (type.includes("автономн")) return "autonomous-trip"
+  if (type.includes("сопровожд")) return "escort-trip"
+  if (type.includes("рейс") && type.includes("диспетчер")) return "dispatcher-trip"
+  if (type.includes("дежурств")) return "duty"
+  if (type.includes("мероприят")) return "event"
+
+  // Fallback by title for entries saved without a recognized activity type.
+  if (/^\d{1,2}\.\d{1,2}\.\d{4}\s*\|/.test(title) || (title.includes("открыт") && title.includes("собеседован"))) return "open-interview"
+  if (title.includes("межфракцион")) return "inter-faction"
+  if (title.includes("выездн")) return "field-event"
+  if (title.startsWith("лекция")) return "lecture"
+  if (title.startsWith("тренировка")) return "training"
+  if (title.startsWith("экзамен")) return "exam"
+  return "other"
+}
+
+function stripWrappingQuotes(value: string): string {
+  let result = value.trim()
+  const stripPair = (open: string, close: string) => {
+    if (result.length >= 2 && result.startsWith(open) && result.endsWith(close)) {
+      result = result.slice(1, -1).trim()
+      return true
+    }
+    return false
+  }
+  while (stripPair("«", "»") || stripPair("“", "”") || stripPair("„", "“") || stripPair("\"", "\"")) {
+    // unwrap nested quotes
+  }
+  return result
+}
+
+function cleanWeeklyEntryTitle(title: string, sectionKey: WeeklyReportSectionKey): string {
+  let cleaned = title.replace(/\s+/g, " ").trim()
+  if (!cleaned) return cleaned
+
+  const stripLabel = (labelPattern: string): boolean => {
+    const quoted = cleaned.match(new RegExp(`^${labelPattern}\\s*([«"„“])\\s*(.+)$`, "i"))
+    if (quoted) {
+      const closingQuote = quoted[1] === "«" ? "»" : quoted[1] === "„" ? "[“”]" : quoted[1] === "“" ? "”" : "\""
+      cleaned = quoted[2].trim().replace(new RegExp(`${closingQuote}\\s*$`), "").trim()
+      return true
+    }
+    const dashed = cleaned.match(new RegExp(`^${labelPattern}\\s*[:—–-]\\s*(.+)$`, "i"))
+    if (dashed) {
+      cleaned = dashed[1].trim()
+      return true
+    }
+    return false
+  }
+  const stripSpacedLabel = (labelPattern: string): boolean => {
+    const spaced = cleaned.match(new RegExp(`^${labelPattern}\\s+(.+)$`, "i"))
+    // "Лекция для сотрудников" и "Тренировка по бегу" — цельные названия:
+    // убираем метку только перед самостоятельным названием с заглавной буквы/цифры/кавычки.
+    if (!spaced || !/^[A-ZА-ЯЁ0-9«"„“]/u.test(spaced[1])) return false
+    cleaned = spaced[1].trim()
+    return true
+  }
+
+  if (sectionKey === "lecture") {
+    const label = "лекци[яю](?:\\s+(?:на|по)\\s+тем[еу])?"
+    if (!stripLabel(label)) stripSpacedLabel(label)
+  } else if (sectionKey === "training") {
+    if (!stripLabel("тренировка")) stripSpacedLabel("тренировка")
+  } else if (sectionKey === "inter-faction") {
+    stripLabel("(?:межфракционное\\s+)?(?:мероприятие|мп)")
+  } else if (sectionKey === "field-event") {
+    stripLabel("выездное\\s+мероприятие")
+  } else if (sectionKey === "event") {
+    stripLabel("мероприятие")
+  } else if (sectionKey === "open-interview") {
+    stripLabel("открытое\\s+собеседование")
+  } else if (sectionKey === "interview-help") {
+    stripLabel("помощь\\s+в\\s+проведении\\s+открытого\\s+собеседования")
+  }
+
+  return stripWrappingQuotes(cleaned)
+}
+
+function formatWeeklyReportEntries(
+  entries: WorkEntry[],
+  formatUrls: (folderUrl: string | string[]) => string,
+): string[] {
+  const grouped = new Map<WeeklyReportSectionKey, WorkEntry[]>()
+  for (const entry of entries) {
+    const key = classifyWeeklyEntry(entry)
+    const list = grouped.get(key) ?? []
+    list.push(entry)
+    grouped.set(key, list)
+  }
+
+  const lines: string[] = []
+  let sectionNumber = 0
+
+  for (const section of WEEKLY_REPORT_SECTIONS) {
+    const items = grouped.get(section.key)
+    if (!items || items.length === 0) continue
+    sectionNumber += 1
+
+    if (items.length === 1) {
+      const entry = items[0]
+      const cleanedTitle = cleanWeeklyEntryTitle(entry.title, section.key)
+      const titleLabel = !cleanedTitle || section.omitTitleWhenSingle
+        ? section.singularLabel
+        : normalizeGroupingText(cleanedTitle).startsWith(normalizeGroupingText(section.singularLabel))
+          ? cleanedTitle
+          : `${section.singularLabel} «${cleanedTitle}»`
+      lines.push(`${sectionNumber}. ${titleLabel} - ${formatUrls(entry.folderUrl)}`)
+      continue
+    }
+
+    lines.push(`${sectionNumber}. ${section.pluralLabel}:`)
+    items.forEach((entry, index) => {
+      const cleanedTitle = cleanWeeklyEntryTitle(entry.title, section.key) || entry.title
+      lines.push(`${sectionNumber}.${index + 1} ${cleanedTitle} - ${formatUrls(entry.folderUrl)}`)
+    })
+  }
+
+  return lines
+}
+
 export function ReportGenerationSection() {
   const { toast } = useToast()
   const { theme } = useTheme()
@@ -1182,6 +1367,36 @@ export function ReportGenerationSection() {
     )
   }
 
+  // Для AI-проверки важно сохранить мелкий текст игрового чата: не уменьшаем
+  // скриншоты 1920×1080 и кодируем JPEG в высоком качестве.
+  const optimizeAnalysisImages = async (files: File[]): Promise<File[]> => {
+    return Promise.all(
+      files.map(async (file) => {
+        if (!file.type.startsWith("image/") || file.size <= 700 * 1024) return file
+        const bitmap = await createImageBitmap(file)
+        const encode = async (maxDimension: number, quality: number) => {
+          const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height))
+          const canvas = document.createElement("canvas")
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+          const context = canvas.getContext("2d")
+          if (!context) return null
+          context.imageSmoothingEnabled = true
+          context.imageSmoothingQuality = "high"
+          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+          return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality))
+        }
+        let blob = await encode(2048, 0.92)
+        if (blob && blob.size > 3.2 * 1024 * 1024) blob = await encode(1920, 0.86)
+        if (blob && blob.size > 3.2 * 1024 * 1024) blob = await encode(1600, 0.8)
+        bitmap.close()
+        if (!blob) return file
+        if (blob.size >= file.size && file.size <= 3.2 * 1024 * 1024) return file
+        return new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), { type: "image/jpeg" })
+      }),
+    )
+  }
+
   const splitAnalysisFilesIntoBatches = (files: File[]) => {
     const batches: { files: File[]; startIndex: number }[] = []
     let startIndex = 0
@@ -1223,7 +1438,7 @@ export function ReportGenerationSection() {
 
     setIsAnalyzingScreenshots(true)
     try {
-      const optimizedImages = await optimizeUploadFiles(imageFiles)
+      const optimizedImages = await optimizeAnalysisImages(imageFiles)
       const batches = splitAnalysisFilesIntoBatches(optimizedImages)
       const screenshotByIndex = new Map<number, ScreenshotAnalysisItem>()
       const groupByScreenshotIndex = new Map<number, string>()
@@ -1368,10 +1583,10 @@ export function ReportGenerationSection() {
         try {
           let preparedContext = contextFiles
           if (preparedContext.reduce((total, file) => total + file.size, 0) > MAX_ANALYSIS_BATCH_SIZE) {
-            preparedContext = await compressContextFiles(preparedContext, 1200, 0.68)
+            preparedContext = await compressContextFiles(preparedContext, 1600, 0.8)
           }
           if (preparedContext.reduce((total, file) => total + file.size, 0) > MAX_ANALYSIS_BATCH_SIZE) {
-            preparedContext = await compressContextFiles(preparedContext, 1000, 0.52)
+            preparedContext = await compressContextFiles(preparedContext, 1280, 0.65)
           }
           if (preparedContext.reduce((total, file) => total + file.size, 0) > MAX_ANALYSIS_BATCH_SIZE) {
             throw new Error("Семь кадров превышают лимит размера даже после сжатия.")
@@ -1576,7 +1791,7 @@ export function ReportGenerationSection() {
     const evidenceScreenshots = getEvidenceUploadScreenshots(group.activityType, group.activityTitle, group.screenshots)
     const existingEntry = findIncompleteWeeklyEntry(group.activityType, group.activityTitle, screenshotAnalysis.week, evidenceScreenshots.length)
     if (!isEvidenceCountValid(group.activityType, group.activityTitle, evidenceScreenshots) && !existingEntry) {
-      toast({ title: "Активность пока неполная", description: `Для этой активности нужно ${getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)?.label ?? "больше доказательств"}. Добавьте недостающие скриншоты пер����д загрузкой.`, variant: "destructive" })
+      toast({ title: "Активность пока неполная", description: `Для этой активности нужно ${getEvidenceRule(group.activityType, group.activityTitle, group.screenshots)?.label ?? "больше доказательств"}. Добавьте недостающие скриншоты перед загрузкой.`, variant: "destructive" })
       return
     }
     setUploadingScreenshotGroupId(group.id)
@@ -2068,9 +2283,10 @@ export function ReportGenerationSection() {
     report += `Еженедельный отчёт.\n- Я, ${reportData.fullName}, находящийся в должности ${position}, прошу вас рассмотреть мой еженедельный отчёт за период с ${formatDate(reportData.dateFrom)} по ${formatDate(reportData.dateTo)}.\n\n`
     report += `Отчёт о проделанной работе.\n\n`
 
-    weeklyWorkEntries.forEach((entry, index) => {
-      report += `${index + 1}. ${entry.title} - ${formatFolderUrls(entry.folderUrl)}\n`
-    })
+    const groupedWeeklyEntries = formatWeeklyReportEntries(weeklyWorkEntries, formatFolderUrls)
+    if (groupedWeeklyEntries.length > 0) {
+      report += `${groupedWeeklyEntries.join("\n")}\n`
+    }
 
     report += `\nВаша статистика онлайна за период:\n`
     report += `${formatDate(reportData.dateFrom)}-${formatDate(reportData.dateTo)} - ${reportData.onlineHours}ч. ${reportData.onlineMinutes}мин.\n\n`
@@ -2869,7 +3085,7 @@ export function ReportGenerationSection() {
     setTimeout(() => setIsCopied(false), 2000)
     toast({
       title: "Скопировано",
-      description: "Отчё�� скопирован в буфер обмена",
+      description: "Отчёт скопирован в буфер обмена",
     })
   }
 
@@ -3057,7 +3273,7 @@ export function ReportGenerationSection() {
             Генератор отчётов
           </h2>
           <p className={`text-sm ${theme.mode === "dark" ? "text-white/70" : "text-gray-600"}`}>
-            Создание отчётов для различных подразделени�� РЖД
+            Создание отчётов для различных подразделений РЖД
           </p>
         </div>
       </div>

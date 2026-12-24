@@ -14,6 +14,7 @@ import { getArticles } from "@/lib/supabase-rzd"
 import { getReadNotificationIds } from "@/lib/notification-reads"
 import { OnboardingTour } from "@/components/onboarding-tour"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { triggerEmployeeMediaSync } from "@/lib/trigger-employee-media-sync"
 
 interface LocalUser {
   id: string
@@ -71,6 +72,7 @@ function MainContentInner() {
       } catch {
         // Still refresh from the database if the sheet service is unavailable.
       }
+      triggerEmployeeMediaSync()
       await refreshCurrentUserRef.current?.()
       setShowAccountWarnings(true)
     }
