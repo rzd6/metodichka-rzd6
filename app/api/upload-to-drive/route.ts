@@ -38,17 +38,12 @@ export async function POST(request: NextRequest) {
     if (files.length === 0) {
       return NextResponse.json({ error: "No valid files were received" }, { status: 400 })
     }
-    const replaceExisting = ["1", "true"].includes(String(formData.get("replaceExisting") ?? "").toLowerCase())
-    let keepNames: string[] = []
-    try {
-      const parsedNames = JSON.parse(String(formData.get("keepNames") ?? "[]"))
-      if (Array.isArray(parsedNames)) {
-        keepNames = parsedNames.map((name) => String(name ?? "")).filter(Boolean).slice(0, 200)
-      }
-    } catch {
-      keepNames = []
-    }
-    const result = await uploadReportFiles({ category, nickname, activityTitle: folderActivityTitle, files, replaceExisting, keepNames })
+    const entryDate = String(formData.get("entryDate") ?? "").trim().slice(0, 40)
+    const rawFolderId = String(formData.get("folderId") ?? "").trim()
+    const folderId = /^[a-zA-Z0-9_-]{10,}$/.test(rawFolderId) ? rawFolderId : undefined
+    // New uploads get their own dated folder; only an extension of an existing entry reuses its folder.
+    const folderName = folderId || !entryDate ? folderActivityTitle : `${folderActivityTitle} (${entryDate})`
+    const result = await uploadReportFiles({ category, nickname, activityTitle: folderName, files, folderId })
     return NextResponse.json(result)
   } catch (error) {
     console.error("[v0] Google Drive upload failed", error)

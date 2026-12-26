@@ -225,6 +225,16 @@ function getMoscowDate(date: Date): string {
   return `${values.year}-${values.month}-${values.day}`
 }
 
+function formatEntryFolderDate(dates: string[]): string {
+  const earliest = dates
+    .map(parseReportDate)
+    .filter((date): date is string => Boolean(date))
+    .sort()[0]
+  const iso = earliest ?? getMoscowDate(new Date())
+  const [year, month, day] = iso.split("-")
+  return year && month && day ? `${day}.${month}.${year}` : iso
+}
+
 function isWithinReportPeriod(date: string | null, start: string, end: string): boolean {
   return Boolean(date && date >= start && date <= end)
 }
@@ -1951,14 +1961,13 @@ export function ReportGenerationSection() {
     target: typeof currentUploadTarget,
     title: string,
     activity: string,
-    replaceExisting = false,
+    options: { entryDate?: string; folderId?: string } = {},
   ): Promise<{ folderUrls: string[]; fileCount: number }> => {
     setIsUploading(true)
     try {
       const category = target === "weekly" ? "weekly" : target === "pto" || target === "leader-pto" ? "pto" : target === "cdud" || target === "leader-cdud" ? "cdud" : target === "warning" ? "warning" : "leader"
       const optimizedFiles = await optimizeUploadFiles(files)
       const batches = splitFilesIntoBatches(optimizedFiles)
-      const allFileNames = optimizedFiles.map((file) => file.name)
       const folderUrls: string[] = []
       let processedCount = 0
       let uniqueFileCount = 0
@@ -1968,10 +1977,8 @@ export function ReportGenerationSection() {
         formData.append("nickname", currentUser?.nickname || nickname || "Без ника")
         formData.append("activityType", activity)
         formData.append("activityTitle", title)
-        if (replaceExisting) {
-          formData.append("replaceExisting", "1")
-          formData.append("keepNames", JSON.stringify(allFileNames))
-        }
+        if (options.entryDate) formData.append("entryDate", options.entryDate)
+        if (options.folderId) formData.append("folderId", options.folderId)
         batch.forEach((file) => formData.append("file", file))
 
         const response = await fetch("/api/upload-to-drive", { method: "POST", body: formData })
@@ -2079,10 +2086,17 @@ export function ReportGenerationSection() {
       const existingWeeklyEntry = target === "weekly" && overrides?.appendToEntryId
         ? weeklyWorkEntries.find((entry) => entry.id === overrides.appendToEntryId) ?? null
         : null
-      // A fresh weekly entry replaces leftovers from previous uploads in the activity folder;
-      // appending evidence to an existing entry keeps the files already attached to it.
-      const replaceExisting = target === "weekly" && !existingWeeklyEntry
-      const { folderUrls, fileCount } = await uploadToDrive(files, target, finalTitle, finalActivityType, replaceExisting)
+      // Every new report gets its own dated folder; an existing entry keeps uploading into its own folder,
+      // so older folders and their files are never modified.
+      const existingFolderUrl = existingWeeklyEntry?.folderUrl
+      const existingFolder = Array.isArray(existingFolderUrl) ? existingFolderUrl[0] : existingFolderUrl
+      const existingFolderId = existingFolder?.match(/\/folders\/([a-zA-Z0-9_-]+)/)?.[1]
+      const entryDateSource = existingWeeklyEntry ? existingWeeklyEntry.screenshotDates ?? [] : overrides?.screenshotDates ?? []
+      const entryDate = formatEntryFolderDate(entryDateSource)
+      const { folderUrls, fileCount } = await uploadToDrive(files, target, finalTitle, finalActivityType, {
+        entryDate,
+        folderId: existingFolderId,
+      })
       const uploadedAt = new Date()
       const newEntry: WorkEntry = existingWeeklyEntry
         ? {
