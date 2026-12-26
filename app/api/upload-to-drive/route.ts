@@ -38,7 +38,12 @@ export async function POST(request: NextRequest) {
     if (files.length === 0) {
       return NextResponse.json({ error: "No valid files were received" }, { status: 400 })
     }
-    const result = await uploadReportFiles({ category, nickname, activityTitle: folderActivityTitle, files })
+    const entryDate = String(formData.get("entryDate") ?? "").trim().slice(0, 40)
+    const rawFolderId = String(formData.get("folderId") ?? "").trim()
+    const folderId = /^[a-zA-Z0-9_-]{10,}$/.test(rawFolderId) ? rawFolderId : undefined
+    // New uploads get their own dated folder; only an extension of an existing entry reuses its folder.
+    const folderName = folderId || !entryDate ? folderActivityTitle : `${folderActivityTitle} (${entryDate})`
+    const result = await uploadReportFiles({ category, nickname, activityTitle: folderName, files, folderId })
     return NextResponse.json(result)
   } catch (error) {
     console.error("[v0] Google Drive upload failed", error)

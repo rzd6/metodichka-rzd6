@@ -12,117 +12,7 @@ const MAX_FILE_BYTES = 3.5 * 1024 * 1024
 const MAX_TOTAL_BYTES = 3.5 * 1024 * 1024
 const GEMINI_MODEL_ORDER = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen"] as const
 const GEMINI_FALLBACK_DELAY_MS = 1_750
-const DEEPSEEK_DEFAULT_BASE_URL = "https://api.deepseek.com"
-const DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
-
-type ScreenshotProvider = "gemini" | "deepseek"
-
-function getPreferredProvider(): ScreenshotProvider {
-  return (process.env.REPORT_SCREENSHOT_AI_PROVIDER ?? "").trim().toLowerCase() === "deepseek"
-    ? "deepseek"
-    : "gemini"
-}
-
-function providerLabel(provider: ScreenshotProvider): string {
-  return provider === "deepseek" ? "DeepSeek" : "Google Gemini"
-}
-
-function extractJsonObject(text: string): unknown {
-  const trimmed = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim()
-  try {
-    return JSON.parse(trimmed)
-  } catch {
-    const start = trimmed.indexOf("{")
-    const end = trimmed.lastIndexOf("}")
-    if (start < 0 || end <= start) return null
-    try {
-      return JSON.parse(trimmed.slice(start, end + 1))
-    } catch {
-      return null
-    }
-  }
-}
-
-interface ScreenshotAttachment {
-  index: number
-  filename: string
-  mediaType: string
-  data: Uint8Array
-  filenameTime: { date: string | null; time: string | null }
-}
-
-async function analyzeWithDeepSeek(input: {
-  prompt: string
-  attachments: ScreenshotAttachment[]
-  signal: AbortSignal
-}): Promise<unknown> {
-  const apiKey = process.env.DEEPSEEK_API_KEY?.trim()
-  if (!apiKey) throw new Error("DEEPSEEK_API_KEY не настроен")
-  const baseUrl = (process.env.DEEPSEEK_API_BASE_URL?.trim() || DEEPSEEK_DEFAULT_BASE_URL).replace(/\/+$/, "")
-  const model = process.env.DEEPSEEK_VISION_MODEL?.trim() || DEEPSEEK_DEFAULT_MODEL
-
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: input.prompt },
-            ...input.attachments.flatMap((item) => [
-              { type: "text", text: `Изображение ${item.index}: ${item.filename}` },
-              {
-                type: "image_url",
-                image_url: {
-                  url: `data:${item.mediaType};base64,${Buffer.from(item.data).toString("base64")}`,
-                  detail: "high",
-                },
-              },
-            ]),
-          ],
-        },
-      ],
-      response_format: { type: "json_object" },
-      temperature: 0.1,
-      max_tokens: 8192,
-      stream: false,
-    }),
-    signal: input.signal,
-  })
-
-  const rawText = await response.text()
-  if (!response.ok) {
-    const error = new Error(`DeepSeek API HTTP ${response.status}: ${rawText.slice(0, 300)}`) as Error & {
-      statusCode?: number
-      responseBody?: string
-    }
-    error.statusCode = response.status
-    error.responseBody = rawText.slice(0, 300)
-    throw error
-  }
-
-  let payload: any
-  try {
-    payload = JSON.parse(rawText)
-  } catch {
-    throw new Error("DeepSeek вернул ответ не в формате JSON")
-  }
-  const content = payload?.choices?.[0]?.message?.content
-  const text = typeof content === "string"
-    ? content
-    : Array.isArray(content)
-      ? content.map((part: any) => (typeof part?.text === "string" ? part.text : "")).join("")
-      : ""
-  if (!text.trim()) throw new Error("DeepSeek вернул пустой ответ")
-  const parsed = extractJsonObject(text)
-  if (!parsed) throw new Error("DeepSeek вернул ответ без JSON-объекта")
-  return parsed
-}
+const AI_PROVIDER_LABEL = "Google Gemini"
 const ACTIVITY_TYPES = [
   "Лекция",
   "Лекция про объекты железной дороги",
@@ -368,18 +258,8 @@ function shouldTryNextGeminiModel(error: unknown, status: number | undefined) {
 }
 
 export async function POST(request: NextRequest) {
-  const preferredProvider = getPreferredProvider()
-  let activeProvider: ScreenshotProvider = preferredProvider
   try {
-    const hasGeminiKey = Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY)
-    const hasDeepSeekKey = Boolean(process.env.DEEPSEEK_API_KEY?.trim())
-    if (preferredProvider === "deepseek" && !hasDeepSeekKey) {
-      return NextResponse.json(
-        { error: "DEEPSEEK_API_KEY не настроен. Добавьте ключ DeepSeek API в переменные окружения хостинга или верните REPORT_SCREENSHOT_AI_PROVIDER=gemini." },
-        { status: 500 },
-      )
-    }
-    if (preferredProvider === "gemini" && !hasGeminiKey) {
+    if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()) {
       return NextResponse.json(
         { error: "GOOGLE_GENERATIVE_AI_API_KEY не настроен. Добавьте ключ Google AI API в переменные окружения хостинга." },
         { status: 500 },
@@ -505,34 +385,15 @@ export async function POST(request: NextRequest) {
       throw lastError
     }
 
-    let rawOutput: unknown
-    if (preferredProvider === "deepseek") {
-      try {
-        rawOutput = await analyzeWithDeepSeek({
-          prompt,
-          attachments,
-          signal: AbortSignal.timeout(105_000),
-        })
-      } catch (deepSeekError) {
-        if (!hasGeminiKey) throw deepSeekError
-        console.warn("[api/analyze-report-screenshots] DeepSeek недоступен; переключаемся на Gemini", {
-          status: getProviderStatus(deepSeekError),
-          message: getProviderMessage(deepSeekError).slice(0, 300),
-        })
-        activeProvider = "gemini"
-        rawOutput = (await analyzeWithGemini()).output
-      }
-    } else {
-      rawOutput = (await analyzeWithGemini()).output
-    }
+    const rawOutput: unknown = (await analyzeWithGemini()).output
 
     const parsedOutput = analysisSchema.safeParse(normalizeAnalysisOutput(rawOutput))
     if (!parsedOutput.success) {
-      console.warn(`[api/analyze-report-screenshots] ${providerLabel(activeProvider)} returned an invalid JSON shape`, {
+      console.warn(`[api/analyze-report-screenshots] ${AI_PROVIDER_LABEL} returned an invalid JSON shape`, {
         issuePaths: parsedOutput.error.issues.map((issue) => issue.path.join(".")),
       })
       return NextResponse.json(
-        { error: `${providerLabel(activeProvider)} вернул ответ в неожиданном формате. Повторите проверку этой партии.` },
+        { error: `${AI_PROVIDER_LABEL} вернул ответ в неожиданном формате. Повторите проверку этой партии.` },
         { status: 502 },
       )
     }
@@ -592,7 +453,7 @@ export async function POST(request: NextRequest) {
     console.error("[api/analyze-report-screenshots] analysis failed", error)
 
     const providerStatus = getProviderStatus(error)
-    const label = providerLabel(activeProvider)
+    const label = AI_PROVIDER_LABEL
 
     if (providerStatus === 429) {
       return NextResponse.json(
@@ -608,21 +469,13 @@ export async function POST(request: NextRequest) {
     }
     if (providerStatus === 401 || providerStatus === 403) {
       return NextResponse.json(
-        {
-          error: activeProvider === "deepseek"
-            ? "DeepSeek отклонил запрос. Проверьте DEEPSEEK_API_KEY и доступ к API."
-            : "Google отклонил запрос. Проверьте GOOGLE_GENERATIVE_AI_API_KEY и доступ аккаунта к Gemini API.",
-        },
+        { error: "Google отклонил запрос. Проверьте GOOGLE_GENERATIVE_AI_API_KEY и доступ аккаунта к Gemini API." },
         { status: 503 },
       )
     }
     if (providerStatus === 404) {
       return NextResponse.json(
-        {
-          error: activeProvider === "deepseek"
-            ? "Модель DeepSeek не найдена или недоступна. Проверьте DEEPSEEK_VISION_MODEL."
-            : "Модель Gemini не найдена или недоступна в Google AI API.",
-        },
+        { error: "Модель Gemini не найдена или недоступна в Google AI API." },
         { status: 503 },
       )
     }

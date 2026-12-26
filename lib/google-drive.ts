@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { google } from "googleapis"
+import { google, type drive_v3 } from "googleapis"
 import { PassThrough } from "node:stream"
 
 const ROOT_FOLDER_ID = "1LJrFBjo9h5uDJaOjAJW3S3Q5Kx6GP87Q"
@@ -72,6 +72,40 @@ async function findOrCreateFolder(drive: ReturnType<typeof google.drive>, name: 
   return created.data
 }
 
+async function createUniqueFolder(drive: ReturnType<typeof google.drive>, name: string, parentId: string) {
+  const base = name.trim()
+  const existingNames = new Set<string>()
+  let pageToken: string | undefined
+  do {
+    const response = await drive.files.list({
+      q: `'${parentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+      fields: "nextPageToken, files(name)",
+      pageSize: 1000,
+      pageToken,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+    })
+    for (const folder of response.data.files ?? []) {
+      if (folder.name) existingNames.add(folder.name)
+    }
+    pageToken = response.data.nextPageToken ?? undefined
+  } while (pageToken)
+
+  let candidate = base
+  let index = 2
+  while (existingNames.has(candidate)) {
+    candidate = `${base} (${index})`
+    index += 1
+  }
+
+  const created = await drive.files.create({
+    requestBody: { name: candidate, mimeType: "application/vnd.google-apps.folder", parents: [parentId] },
+    fields: "id,name,webViewLink",
+    supportsAllDrives: true,
+  })
+  return created.data
+}
+
 function md5Hex(buffer: Buffer): string {
   return createHash("md5").update(buffer).digest("hex")
 }
@@ -85,11 +119,11 @@ interface ExistingDriveFile {
   webViewLink?: string | null
 }
 
-async function listFolderFilesByHash(
+async function listFolderFiles(
   drive: ReturnType<typeof google.drive>,
   folderId: string,
-): Promise<Map<string, ExistingDriveFile>> {
-  const byHash = new Map<string, ExistingDriveFile>()
+): Promise<ExistingDriveFile[]> {
+  const files: ExistingDriveFile[] = []
   let pageToken: string | undefined
   do {
     const response = await drive.files.list({
@@ -100,12 +134,10 @@ async function listFolderFilesByHash(
       supportsAllDrives: true,
       includeItemsFromAllDrives: true,
     })
-    for (const file of response.data.files ?? []) {
-      if (file.md5Checksum && !byHash.has(file.md5Checksum)) byHash.set(file.md5Checksum, file)
-    }
+    files.push(...(response.data.files ?? []))
     pageToken = response.data.nextPageToken ?? undefined
   } while (pageToken)
-  return byHash
+  return files
 }
 
 export async function uploadReportFiles(input: {
@@ -113,22 +145,44 @@ export async function uploadReportFiles(input: {
   nickname: string
   activityTitle: string
   files: Array<{ name: string; type: string; buffer: Buffer }>
+  /** Existing folder of a report entry being extended; new uploads get their own folder instead. */
+  folderId?: string
 }) {
   const drive = getDrive()
-  const categoryFolders = new Map<DriveCategory, { id?: string | null }>()
-  for (const [key, name] of Object.entries(DRIVE_CATEGORIES) as Array<[DriveCategory, string]>) {
-    categoryFolders.set(key, await findOrCreateFolder(drive, name, ROOT_FOLDER_ID))
+  let activityFolder: { id?: string | null }
+  if (input.folderId) {
+    const existing = await drive.files.get({
+      fileId: input.folderId,
+      fields: "id,mimeType,trashed",
+      supportsAllDrives: true,
+    })
+    if (!existing.data.id || existing.data.trashed || existing.data.mimeType !== "application/vnd.google-apps.folder") {
+      throw new Error("Не удалось открыть папку записи для добавления файлов")
+    }
+    activityFolder = { id: existing.data.id }
+  } else {
+    const categoryFolders = new Map<DriveCategory, { id?: string | null }>()
+    for (const [key, name] of Object.entries(DRIVE_CATEGORIES) as Array<[DriveCategory, string]>) {
+      categoryFolders.set(key, await findOrCreateFolder(drive, name, ROOT_FOLDER_ID))
+    }
+    const categoryFolder = categoryFolders.get(input.category)
+    if (!categoryFolder?.id) throw new Error("Could not create category folder")
+    const userFolder = await findOrCreateFolder(drive, input.nickname.trim(), categoryFolder.id)
+    if (!userFolder.id) throw new Error("Could not create user folder")
+    activityFolder = await createUniqueFolder(drive, input.activityTitle.trim(), userFolder.id)
+    if (!activityFolder.id) throw new Error("Could not create activity folder")
   }
-  const categoryFolder = categoryFolders.get(input.category)
-  if (!categoryFolder?.id) throw new Error("Could not create category folder")
-  const userFolder = await findOrCreateFolder(drive, input.nickname.trim(), categoryFolder.id)
-  if (!userFolder.id) throw new Error("Could not create user folder")
-  const activityFolder = await findOrCreateFolder(drive, input.activityTitle.trim(), userFolder.id)
-  if (!activityFolder.id) throw new Error("Could not create activity folder")
 
-  // Screenshots are re-sent on retries and when finishing a partially uploaded activity,
-  // so skip any file whose bytes already exist in this activity folder.
-  const existingByHash = await listFolderFilesByHash(drive, activityFolder.id)
+  const activityFolderId = activityFolder.id
+  if (!activityFolderId) throw new Error("Could not resolve activity folder")
+
+  // Files are re-sent when an upload is retried or split into batches,
+  // so skip any file whose bytes already exist in this folder.
+  const existingFiles = await listFolderFiles(drive, activityFolderId)
+  const existingByHash = new Map<string, ExistingDriveFile>()
+  for (const file of existingFiles) {
+    if (file.md5Checksum && !existingByHash.has(file.md5Checksum)) existingByHash.set(file.md5Checksum, file)
+  }
   const uniqueFiles: Array<{ name: string; type: string; buffer: Buffer; hash: string }> = []
   const seenHashes = new Set<string>()
   for (const file of input.files) {
@@ -156,12 +210,12 @@ export async function uploadReportFiles(input: {
       continue
     }
 
-    let created
+    let created: { data: drive_v3.Schema$File } | undefined
     let lastError: unknown
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
         created = await drive.files.create({
-          requestBody: { name: file.name, parents: [activityFolder.id] },
+          requestBody: { name: file.name, parents: [activityFolderId] },
           media: {
             mimeType: file.type || "application/octet-stream",
             body: (() => {
@@ -198,8 +252,8 @@ export async function uploadReportFiles(input: {
   }
 
   return {
-    folderId: activityFolder.id,
-    folderUrl: `https://drive.google.com/drive/folders/${activityFolder.id}`,
+    folderId: activityFolderId,
+    folderUrl: `https://drive.google.com/drive/folders/${activityFolderId}`,
     files: uploaded,
     uploadedFiles,
     reusedFiles,
