@@ -885,6 +885,228 @@ async function listFastpicImages(url: string): Promise<RemoteImageListing> {
   return { host: "fastpic", items }
 }
 
+// ─── Shared helpers for page-based hosts ──────────────────────────────────────
+
+function stripQuery(url: string): string {
+  return url.split("#")[0].split("?")[0]
+}
+
+function decodeEmbeddedHtml(html: string): string {
+  return decodeHtmlEntities(html).replace(/\\\//g, "/").replace(/\\u002[fF]/g, "/")
+}
+
+function extractImageUrls(html: string, pattern: RegExp): string[] {
+  return uniqueStrings([...decodeEmbeddedHtml(html).matchAll(pattern)].map((match) => match[0]))
+}
+
+async function buildDirectImageListing(
+  host: string,
+  kind: string,
+  imageUrl: string,
+  referer?: string,
+): Promise<RemoteImageListing> {
+  const key = stripQuery(imageUrl)
+  return {
+    host,
+    items: [
+      {
+        sourceKey: `${kind}:${key}`,
+        filename: filenameFromUrl(key),
+        download: () => fetchImageFromUrl(imageUrl, { headers: referer ? { Referer: referer } : undefined }),
+      },
+    ],
+  }
+}
+
+// ─── Yapx ─────────────────────────────────────────────────────────────────────
+
+async function listYapxImages(url: string): Promise<RemoteImageListing> {
+  const pageUrl = url.trim()
+  const parsed = new URL(pageUrl)
+  if (isImageFilename(parsed.pathname)) {
+    return await buildDirectImageListing("yapx", "yapx", pageUrl, "https://yapx.ru/")
+  }
+
+  const html = await fetchText(pageUrl)
+  const normalized = decodeEmbeddedHtml(html)
+  // Album photos carry a download link; other <img> tags on the page are recommendations.
+  const downloadUrls = [...normalized.matchAll(/data-download-url="(https?:\/\/i\.yapx\.(?:ru|cc)\/[^"?#]+)/gi)].map(
+    (match) => match[1],
+  )
+  const fallbackUrls = [
+    ...normalized.matchAll(/https?:\/\/i\.yapx\.(?:ru|cc)\/[A-Za-z0-9_-]+\.(?:png|jpe?g|webp|gif|bmp)/gi),
+  ].map((match) => match[0])
+  const candidates = downloadUrls.length > 0 ? downloadUrls : fallbackUrls
+
+  const paths = new Set(candidates.map((item) => stripQuery(item)))
+  const urls = [...paths].filter((item) => {
+    // Generated previews end with `b` or `s`; drop them when the full-size file exists too.
+    if (!/[A-Za-z0-9_-]+[bs]\.[a-z0-9]+$/i.test(item)) return true
+    const base = item.replace(/([A-Za-z0-9_-]+)[bs](\.[a-z0-9]+)$/i, "$1$2")
+    return base === item || !paths.has(base)
+  })
+  if (urls.length === 0) throw new MediaHostError("На странице Yapx не найдены изображения")
+
+  const items: RemoteImage[] = urls.map((imageUrl) => ({
+    sourceKey: `yapx:${imageUrl}`,
+    filename: filenameFromUrl(imageUrl),
+    download: () => fetchImageFromUrl(imageUrl, { headers: { Referer: pageUrl } }),
+  }))
+  return { host: "yapx", items }
+}
+
+// ─── ImgBox ───────────────────────────────────────────────────────────────────
+
+async function listImgboxImages(url: string): Promise<RemoteImageListing> {
+  const pageUrl = url.trim()
+  const parsed = new URL(pageUrl)
+  if (isImageFilename(parsed.pathname)) {
+    return await buildDirectImageListing("imgbox", "imgbox", pageUrl, "https://imgbox.com/")
+  }
+
+  const html = await fetchText(pageUrl)
+  const normalized = decodeEmbeddedHtml(html)
+  const byId = new Map<string, string>()
+  const pattern =
+    /https?:\/\/(?:images|thumbs)(\d*)\.imgbox\.com\/([a-z0-9]{2})\/([a-z0-9]{2})\/([A-Za-z0-9]+)_(?:o|t|b|s)\.(png|jpe?g|gif|webp)/gi
+  for (const match of normalized.matchAll(pattern)) {
+    const [, subdomainNumber, folderA, folderB, imageId, extension] = match
+    if (!imageId || byId.has(imageId)) continue
+    // Thumbnails share the path of the original; swap the subdomain and suffix to get full size.
+    byId.set(
+      imageId,
+      `https://images${subdomainNumber}.imgbox.com/${folderA}/${folderB}/${imageId}_o.${extension}`,
+    )
+  }
+  if (byId.size === 0) throw new MediaHostError("На странице ImgBox не найдены изображения")
+
+  const items: RemoteImage[] = [...byId.entries()].map(([imageId, imageUrl]) => ({
+    sourceKey: `imgbox:${imageId}`,
+    filename: filenameFromUrl(imageUrl),
+    download: () => fetchImageFromUrl(imageUrl, { headers: { Referer: pageUrl } }),
+  }))
+  return { host: "imgbox", items }
+}
+
+// ─── ImgBB ────────────────────────────────────────────────────────────────────
+
+async function listImgbbImages(url: string): Promise<RemoteImageListing> {
+  const pageUrl = url.trim()
+  const parsed = new URL(pageUrl)
+  if (isImageFilename(parsed.pathname)) {
+    return await buildDirectImageListing("imgbb", "imgbb", pageUrl, "https://ibb.co/")
+  }
+
+  const html = await fetchText(pageUrl)
+  const urls = extractImageUrls(
+    html,
+    /https?:\/\/i\.ibb\.co\/[A-Za-z0-9]+\/[^"'\s<>\\]+\.(?:png|jpe?g|gif|webp|bmp|avif)/gi,
+  )
+  const byId = new Map<string, string>()
+  for (const imageUrl of urls) {
+    const key = stripQuery(imageUrl)
+    const imageId = key.match(/i\.ibb\.co\/([A-Za-z0-9]+)\//)?.[1] ?? key
+    if (!byId.has(imageId)) byId.set(imageId, key)
+  }
+  if (byId.size === 0) throw new MediaHostError("На странице ImgBB не найдены изображения")
+
+  const items: RemoteImage[] = [...byId.entries()].map(([imageId, imageUrl]) => ({
+    sourceKey: `imgbb:${imageId}`,
+    filename: filenameFromUrl(imageUrl),
+    download: () => fetchImageFromUrl(imageUrl, { headers: { Referer: pageUrl } }),
+  }))
+  return { host: "imgbb", items }
+}
+
+// ─── Postimages ───────────────────────────────────────────────────────────────
+
+async function listPostimagesImages(url: string): Promise<RemoteImageListing> {
+  const pageUrl = url.trim()
+  const parsed = new URL(pageUrl)
+  if (isImageFilename(parsed.pathname)) {
+    return await buildDirectImageListing("postimages", "postimages", pageUrl, "https://postimages.org/")
+  }
+
+  const html = await fetchText(pageUrl)
+  const urls = extractImageUrls(
+    html,
+    /https?:\/\/i\.postimg\.(?:cc|org)\/[A-Za-z0-9]+\/[^"'\s<>\\]+\.(?:png|jpe?g|gif|webp|bmp|avif)/gi,
+  )
+  const byId = new Map<string, string>()
+  for (const imageUrl of urls) {
+    const key = stripQuery(imageUrl)
+    const imageId = key.match(/i\.postimg\.(?:cc|org)\/([A-Za-z0-9]+)\//)?.[1] ?? key
+    if (!byId.has(imageId)) byId.set(imageId, key)
+  }
+  if (byId.size === 0) {
+    const metaImage = extractMetaImageUrl(html)
+    if (metaImage && !looksLikeUiImage(metaImage)) {
+      byId.set(stripQuery(metaImage), metaImage)
+    }
+  }
+  if (byId.size === 0) throw new MediaHostError("На странице Postimages не найдены изображения")
+
+  const items: RemoteImage[] = [...byId.entries()].map(([, imageUrl]) => ({
+    sourceKey: `postimages:${stripQuery(imageUrl)}`,
+    filename: filenameFromUrl(stripQuery(imageUrl)),
+    download: () => fetchImageFromUrl(imageUrl, { headers: { Referer: pageUrl } }),
+  }))
+  return { host: "postimages", items }
+}
+
+// ─── Generic page fallback ────────────────────────────────────────────────────
+
+const UI_IMAGE_PATTERN =
+  /(?:^|[/_.-])(?:logo|icon|favicon|avatar|sprite|banner|emoji|smile|badge|button|placeholder|spinner|loader|pixel|tracking)(?:[/_.-]|$)/i
+
+function looksLikeUiImage(imageUrl: string): boolean {
+  try {
+    const parsed = new URL(imageUrl)
+    if (parsed.hostname === "mc.yandex.ru" || parsed.hostname === "www.google-analytics.com") return true
+    return UI_IMAGE_PATTERN.test(parsed.pathname)
+  } catch {
+    return true
+  }
+}
+
+function extractMetaImageUrl(html: string): string | null {
+  const normalized = decodeEmbeddedHtml(html)
+  const patterns = [
+    /<meta[^>]+(?:property|name)=["'](?:og:image(?::url|:secure_url)?|twitter:image(?::src)?)["'][^>]*content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image(?::url|:secure_url)?|twitter:image(?::src)?)["']/i,
+  ]
+  for (const pattern of patterns) {
+    const match = normalized.match(pattern)
+    if (match?.[1] && /^https?:\/\//i.test(match[1])) return decodeHtmlEntities(match[1])
+  }
+  return null
+}
+
+async function listGenericPageImages(url: string, host: string): Promise<RemoteImageListing> {
+  const pageUrl = url.trim()
+  const { text } = await fetchTextWithPartialFallback(pageUrl, { timeoutMs: DEFAULT_PAGE_TIMEOUT_MS })
+  const normalized = decodeEmbeddedHtml(text)
+  const found: string[] = []
+  const metaImage = extractMetaImageUrl(text)
+  if (metaImage) found.push(metaImage)
+  for (const match of normalized.matchAll(
+    /(?:src|data-src|href|content)=["'](https?:\/\/[^"']+\.(?:png|jpe?g|webp|gif|bmp|avif)(?:\?[^"']*)?)["']/gi,
+  )) {
+    found.push(match[1])
+  }
+  const urls = uniqueStrings(found)
+    .filter((item) => /^https?:\/\//i.test(item) && isImageFilename(stripQuery(item)) && !looksLikeUiImage(item))
+    .slice(0, MAX_LIST_ITEMS)
+  if (urls.length === 0) throw new MediaHostError(`Хостинг ${host} не поддерживается`)
+
+  const items: RemoteImage[] = urls.map((imageUrl) => ({
+    sourceKey: `web:${stripQuery(imageUrl)}`,
+    filename: filenameFromUrl(stripQuery(imageUrl)),
+    download: () => fetchImageFromUrl(imageUrl, { headers: { Referer: pageUrl } }),
+  }))
+  return { host, items }
+}
+
 // ─── Dispatcher ───────────────────────────────────────────────────────────────
 
 export async function listRemoteImages(
@@ -941,6 +1163,18 @@ export async function listRemoteImages(
   if (host === "fastpic.org" || host === "fastpic.ru") {
     return await listFastpicImages(url)
   }
+  if (host === "yapx.ru" || host === "i.yapx.ru" || host === "i.yapx.cc") {
+    return await listYapxImages(url)
+  }
+  if (host === "imgbox.com" || host === "m.imgbox.com" || /^(?:images|thumbs)\d*\.imgbox\.com$/.test(host)) {
+    return await listImgboxImages(url)
+  }
+  if (host === "imgbb.com" || host === "ibb.co" || host === "i.ibb.co") {
+    return await listImgbbImages(url)
+  }
+  if (host === "postimages.org" || host === "postimg.cc" || host === "i.postimg.cc" || host === "i.postimg.org") {
+    return await listPostimagesImages(url)
+  }
   if (isImageFilename(parsed.pathname)) {
     return {
       host,
@@ -953,7 +1187,8 @@ export async function listRemoteImages(
       ],
     }
   }
-  throw new MediaHostError(`Хостинг ${host} не поддерживается`)
+  // Unknown host: try to read image links straight from the page (albums and single-image pages).
+  return await listGenericPageImages(url, host)
 }
 
 export { detectImageType }

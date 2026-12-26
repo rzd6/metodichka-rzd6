@@ -48,6 +48,7 @@ import {
 } from "@/data/positions"
 import { getAllUsers, getUserRoles, type UserRole } from "@/data/users"
 import { getThemeColor } from "@/lib/theme-utils" // Import centralized utility
+import { reconcileInterfactionActivities } from "@/lib/screenshot-activity-reconcile"
 
 type ReportType = "weekly" | "pto" | "cdud" | "warning" | "leader"
 
@@ -205,6 +206,12 @@ function parseReportDate(value: string | null | undefined): string | null {
   const localizedDate = value.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/)
   if (!localizedDate) return null
   return `${localizedDate[3]}-${localizedDate[2].padStart(2, "0")}-${localizedDate[1].padStart(2, "0")}`
+}
+
+function readFilenameTimestamp(filename: string): string | null {
+  const match = filename.match(/(20\d{2})[-_.](\d{2})[-_.](\d{2})[ T_-](\d{2})[-_.](\d{2})/)
+  if (!match) return null
+  return `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}`
 }
 
 function getMoscowDate(date: Date): string {
@@ -1430,7 +1437,16 @@ export function ReportGenerationSection() {
     const previousAnalysis = screenshotAnalysis
     const analysisRunId = Date.now()
     setScreenshotAnalysis(null)
-    const imageFiles = filesToAnalyze.filter((file) => file.type.startsWith("image/"))
+    const imageFiles = filesToAnalyze
+      .filter((file) => file.type.startsWith("image/"))
+      .map((file, position) => ({ file, position, time: readFilenameTimestamp(file.name) }))
+      .sort((left, right) => {
+        if (left.time && right.time) return left.time.localeCompare(right.time) || left.position - right.position
+        if (left.time) return -1
+        if (right.time) return 1
+        return left.position - right.position
+      })
+      .map((entry) => entry.file)
     if (imageFiles.length === 0) {
       toast({ title: "Нет изображений", description: "Для AI-проверки добавьте скриншоты в формате изображения.", variant: "destructive" })
       return
@@ -1632,10 +1648,12 @@ export function ReportGenerationSection() {
         throw new Error(failedBatches.join("; ") || "Не удалось получить период отчёта из ответа ИИ.")
       }
 
-      const mergedScreenshots = [...screenshotByIndex.entries()].map(([index, item]) => ({
-        ...item,
-        groupId: findGroupRoot(groupByScreenshotIndex.get(index) ?? item.groupId),
-      }))
+      const mergedScreenshots = reconcileInterfactionActivities(
+        [...screenshotByIndex.entries()].map(([index, item]) => ({
+          ...item,
+          groupId: findGroupRoot(groupByScreenshotIndex.get(index) ?? item.groupId),
+        })),
+      )
       const mergedGroupItems = new Map<string, ScreenshotAnalysisItem[]>()
       for (const item of mergedScreenshots) {
         const groupItems = mergedGroupItems.get(item.groupId) ?? []
@@ -1928,14 +1946,20 @@ export function ReportGenerationSection() {
     return batches
   }
 
-  const uploadToDrive = async (files: File[], target: typeof currentUploadTarget, title: string, activity: string): Promise<string[]> => {
+  const uploadToDrive = async (
+    files: File[],
+    target: typeof currentUploadTarget,
+    title: string,
+    activity: string,
+  ): Promise<{ folderUrls: string[]; fileCount: number }> => {
     setIsUploading(true)
     try {
       const category = target === "weekly" ? "weekly" : target === "pto" || target === "leader-pto" ? "pto" : target === "cdud" || target === "leader-cdud" ? "cdud" : target === "warning" ? "warning" : "leader"
       const optimizedFiles = await optimizeUploadFiles(files)
       const batches = splitFilesIntoBatches(optimizedFiles)
       const folderUrls: string[] = []
-      let uploadedCount = 0
+      let processedCount = 0
+      let uniqueFileCount = 0
       for (const batch of batches) {
         const formData = new FormData()
         formData.append("category", category)
@@ -1950,15 +1974,16 @@ export function ReportGenerationSection() {
           throw new Error(result.error || result.details || `Не удалось загрузить файлы в Google Drive (${response.status})`)
         }
         if (result.folderUrl && !folderUrls.includes(result.folderUrl)) folderUrls.push(result.folderUrl)
-        const finishedIndexes = batch.map((_, batchIndex) => uploadedCount + batchIndex)
-        uploadedCount += batch.length
+        uniqueFileCount += Array.isArray(result.files) ? result.files.length : batch.length
+        const finishedIndexes = batch.map((_, batchIndex) => processedCount + batchIndex)
+        processedCount += batch.length
         setUploadingFileIndexes((current) => {
           const next = new Set(current)
           finishedIndexes.forEach((index) => next.delete(index))
           return next
         })
       }
-      return folderUrls
+      return { folderUrls, fileCount: uniqueFileCount }
     } catch (error) {
       setUploadingFileIndexes(new Set())
       throw error
@@ -2045,7 +2070,7 @@ export function ReportGenerationSection() {
 
     setUploadingFileIndexes(new Set(files.map((_, index) => index)))
     try {
-      const folderUrls = await uploadToDrive(files, target, finalTitle, finalActivityType)
+      const { folderUrls, fileCount } = await uploadToDrive(files, target, finalTitle, finalActivityType)
       const uploadedAt = new Date()
       const existingWeeklyEntry = target === "weekly" && overrides?.appendToEntryId
         ? weeklyWorkEntries.find((entry) => entry.id === overrides.appendToEntryId) ?? null
@@ -2063,7 +2088,7 @@ export function ReportGenerationSection() {
               ...(existingWeeklyEntry.reviewFlags ?? []).filter((flag) => flag !== "AI-проверка не выполнена"),
               ...(overrides?.reviewFlags ?? []),
             ])],
-            filesCount: Math.max(0, Number(existingWeeklyEntry.filesCount) || 0) + files.length,
+            filesCount: Math.max(0, Number(existingWeeklyEntry.filesCount) || 0) + fileCount,
           }
         : {
             id: `${Date.now()}`,
@@ -2078,7 +2103,7 @@ export function ReportGenerationSection() {
               .sort()[0],
             screenshotDates: overrides?.screenshotDates ?? [],
             reviewFlags: overrides?.reviewFlags ?? (target === "weekly" ? ["AI-проверка не выполнена"] : []),
-            filesCount: files.length,
+            filesCount: fileCount,
           }
 
 
@@ -2165,7 +2190,7 @@ export function ReportGenerationSection() {
         if (!overrides?.silent) {
           toast({
             title: "Успешно",
-            description: `Загружено ${files.length} файл(ов)${batchMessage}`,
+            description: `Загружено ${fileCount} файл(ов)${batchMessage}`,
           })
         }
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { google } from "googleapis"
 import { PassThrough } from "node:stream"
 
@@ -71,6 +72,42 @@ async function findOrCreateFolder(drive: ReturnType<typeof google.drive>, name: 
   return created.data
 }
 
+function md5Hex(buffer: Buffer): string {
+  return createHash("md5").update(buffer).digest("hex")
+}
+
+interface ExistingDriveFile {
+  id?: string | null
+  name?: string | null
+  mimeType?: string | null
+  size?: string | null
+  md5Checksum?: string | null
+  webViewLink?: string | null
+}
+
+async function listFolderFilesByHash(
+  drive: ReturnType<typeof google.drive>,
+  folderId: string,
+): Promise<Map<string, ExistingDriveFile>> {
+  const byHash = new Map<string, ExistingDriveFile>()
+  let pageToken: string | undefined
+  do {
+    const response = await drive.files.list({
+      q: `'${folderId}' in parents and trashed = false`,
+      fields: "nextPageToken, files(id,name,mimeType,size,md5Checksum,webViewLink)",
+      pageSize: 1000,
+      pageToken,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+    })
+    for (const file of response.data.files ?? []) {
+      if (file.md5Checksum && !byHash.has(file.md5Checksum)) byHash.set(file.md5Checksum, file)
+    }
+    pageToken = response.data.nextPageToken ?? undefined
+  } while (pageToken)
+  return byHash
+}
+
 export async function uploadReportFiles(input: {
   category: DriveCategory
   nickname: string
@@ -89,8 +126,36 @@ export async function uploadReportFiles(input: {
   const activityFolder = await findOrCreateFolder(drive, input.activityTitle.trim(), userFolder.id)
   if (!activityFolder.id) throw new Error("Could not create activity folder")
 
-  const uploaded = []
+  // Screenshots are re-sent on retries and when finishing a partially uploaded activity,
+  // so skip any file whose bytes already exist in this activity folder.
+  const existingByHash = await listFolderFilesByHash(drive, activityFolder.id)
+  const uniqueFiles: Array<{ name: string; type: string; buffer: Buffer; hash: string }> = []
+  const seenHashes = new Set<string>()
   for (const file of input.files) {
+    const hash = md5Hex(file.buffer)
+    if (seenHashes.has(hash)) continue
+    seenHashes.add(hash)
+    uniqueFiles.push({ ...file, hash })
+  }
+
+  const uploaded = []
+  let uploadedFiles = 0
+  let reusedFiles = 0
+  for (const file of uniqueFiles) {
+    const duplicate = existingByHash.get(file.hash)
+    if (duplicate?.id) {
+      reusedFiles += 1
+      uploaded.push({
+        id: duplicate.id,
+        name: duplicate.name ?? file.name,
+        mimeType: duplicate.mimeType ?? file.type,
+        size: duplicate.size,
+        webViewLink: duplicate.webViewLink || `https://drive.google.com/file/d/${duplicate.id}/view`,
+        webContentLink: `https://drive.google.com/uc?id=${duplicate.id}&export=download`,
+      })
+      continue
+    }
+
     let created
     let lastError: unknown
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -105,7 +170,7 @@ export async function uploadReportFiles(input: {
               return stream
             })(),
           },
-          fields: "id,name,mimeType,size,webViewLink,webContentLink",
+          fields: "id,name,mimeType,size,md5Checksum,webViewLink,webContentLink",
           supportsAllDrives: true,
         })
         break
@@ -127,6 +192,8 @@ export async function uploadReportFiles(input: {
     } catch (error) {
       console.error("[v0] Drive file uploaded but public permission failed", { file: file.name, error })
     }
+    uploadedFiles += 1
+    existingByHash.set(file.hash, created.data)
     uploaded.push({ ...created.data, webViewLink: `https://drive.google.com/file/d/${created.data.id}/view` })
   }
 
@@ -134,6 +201,8 @@ export async function uploadReportFiles(input: {
     folderId: activityFolder.id,
     folderUrl: `https://drive.google.com/drive/folders/${activityFolder.id}`,
     files: uploaded,
+    uploadedFiles,
+    reusedFiles,
   }
 }
 
