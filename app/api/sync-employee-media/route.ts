@@ -23,12 +23,15 @@ async function synchronize(request: NextRequest) {
     return NextResponse.json({ success: true, skipped: "disabled" })
   }
 
-  let offset = 0
+  let offset: number | undefined
   try {
     const body = await request.json()
-    offset = parseNonNegativeInt((body as { offset?: unknown } | null)?.offset, 0)
+    const rawOffset = (body as { offset?: unknown } | null)?.offset
+    if (rawOffset !== undefined && rawOffset !== null) {
+      offset = parseNonNegativeInt(rawOffset, 0)
+    }
   } catch {
-    // Empty or non-JSON body starts from the first employee.
+    // Empty or non-JSON body continues from the stored sync cursor.
   }
 
   try {
@@ -50,6 +53,7 @@ async function synchronize(request: NextRequest) {
         archivedDocuments: summary.archivedDocuments,
         uploadedMedicalCards: summary.uploadedMedicalCards,
         updatedMedicalCards: summary.updatedMedicalCards,
+        removedMedicalCards: summary.removedMedicalCards,
         archivedEmployees: summary.archivedEmployees,
         warnings: summary.warnings.length,
         errors: summary.errors.length,
@@ -67,6 +71,7 @@ async function synchronize(request: NextRequest) {
       archivedDocuments: summary.archivedDocuments,
       uploadedMedicalCards: summary.uploadedMedicalCards,
       updatedMedicalCards: summary.updatedMedicalCards,
+      removedMedicalCards: summary.removedMedicalCards,
       archivedEmployees: summary.archivedEmployees,
       warnings: summary.warnings.slice(0, 10),
       errorCount: summary.errors.length,

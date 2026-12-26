@@ -13,6 +13,7 @@ const OCR_TEMP_FOLDER_NAME = "_service_ocr_tmp_v1"
 const DOCUMENT_CLASSIFIER_VERSION = "v1"
 const MEDIA_SYNC_LOCK_KEY = "employee_media_sync_lock"
 const MEDIA_SYNC_LAST_RUN_KEY = "employee_media_sync_last_run_at"
+const MEDIA_SYNC_CURSOR_KEY = "employee_media_sync_cursor"
 const DEFAULT_LOCK_TTL_MS = 90 * 1000
 const LOCK_HEARTBEAT_MS = 30 * 1000
 const DEFAULT_COOLDOWN_MS = 60 * 1000
@@ -47,6 +48,7 @@ export interface EmployeeMediaSyncSummary {
   archivedDocuments: number
   uploadedMedicalCards: number
   updatedMedicalCards: number
+  removedMedicalCards: number
   archivedEmployees: number
   warnings: string[]
   errors: string[]
@@ -914,7 +916,24 @@ async function processEmployeeDocuments(employee: MediaEmployeeInput, ctx: SyncC
 async function processMedicalCard(employee: MediaEmployeeInput, ctx: SyncContext): Promise<void> {
   const nickname = employee.nickname.trim()
   const link = normalizeUrl(employee.medicalCardUrl)
-  if (!link) return
+  if (!link) {
+    // Ссылка из таблицы убрана — старая медкарта на Диске больше не актуальна,
+    // иначе кнопка в панели администратора продолжает показывать прежний файл.
+    const nicknameKey = folderKey(nickname)
+    const stale = ctx.medicalByName.get(nicknameKey)
+    if (!nickname) return
+    if (!stale || stale.appProperties?.kind !== "medical_card") return
+    try {
+      await deleteFile(ctx.drive, stale.id)
+      ctx.medicalByName.delete(nicknameKey)
+      ctx.summary.removedMedicalCards++
+    } catch (error) {
+      const message = `Медкарта ${nickname}: не удалось удалить устаревший файл (${errorMessage(error)})`
+      ctx.summary.warnings.push(message)
+      ctx.warn(`[employee-media-sync] ${message}`)
+    }
+    return
+  }
   const expiry = safePropertyValue(normalizeText(employee.medicalCardExpiry), 60)
 
   let listing
@@ -1263,24 +1282,21 @@ export async function runEmployeeMediaSync(
   }
 
   const total = normalizedEmployees.length
-  const offset = Math.max(0, Math.min(total, Math.floor(options.offset ?? 0)))
   const configuredBatchSize = Number(process.env.EMPLOYEE_MEDIA_SYNC_BATCH_SIZE ?? 0)
   const rawLimit = options.limit ?? (Number.isFinite(configuredBatchSize) && configuredBatchSize > 0 ? configuredBatchSize : total)
   const limit = Math.max(0, Math.floor(Number.isFinite(rawLimit) ? rawLimit : total))
-  const batch = normalizedEmployees.slice(offset, offset + limit)
-  const finalNextOffset = offset + batch.length
-  const finalHasMore = finalNextOffset < total
 
   const summary: EmployeeMediaSyncSummary = {
     employees: total,
     totalEmployees: total,
-    nextOffset: offset,
-    hasMore: offset < total,
+    nextOffset: 0,
+    hasMore: total > 0,
     processedEmployees: 0,
     uploadedDocuments: 0,
     archivedDocuments: 0,
     uploadedMedicalCards: 0,
     updatedMedicalCards: 0,
+    removedMedicalCards: 0,
     archivedEmployees: 0,
     warnings: [],
     errors: [],
@@ -1299,6 +1315,26 @@ export async function runEmployeeMediaSync(
       warn("[employee-media-sync] Supabase недоступен, синхронизация продолжится без блокировки:", errorMessage(error))
     }
   }
+
+  // Без явного offset продолжаем с места, где остановился прошлый заход:
+  // иначе каждый заход начинается с первых сотрудников и хвост списка не обновляется.
+  let offset = Math.max(0, Math.min(total, Math.floor(options.offset ?? 0)))
+  if (supabase && options.offset === undefined) {
+    try {
+      const storedCursor = await readSetting(supabase, MEDIA_SYNC_CURSOR_KEY)
+      const parsedCursor = storedCursor ? Number.parseInt(storedCursor, 10) : Number.NaN
+      if (Number.isFinite(parsedCursor) && parsedCursor >= 0) {
+        offset = Math.max(0, Math.min(total, parsedCursor))
+      }
+    } catch (error) {
+      warn("[employee-media-sync] не удалось прочитать курсор синхронизации:", errorMessage(error))
+    }
+  }
+  const batch = normalizedEmployees.slice(offset, offset + limit)
+  const finalNextOffset = offset + batch.length
+  const finalHasMore = finalNextOffset < total
+  summary.nextOffset = offset
+  summary.hasMore = finalHasMore
 
   if (supabase) {
     const cooldownMs = options.cooldownMs ?? Number(process.env.EMPLOYEE_MEDIA_SYNC_COOLDOWN_MS ?? DEFAULT_COOLDOWN_MS)
@@ -1426,8 +1462,20 @@ export async function runEmployeeMediaSync(
     summary.nextOffset = finalNextOffset
     summary.hasMore = finalHasMore
     summary.durationMs = Date.now() - startedAt
+    if (supabase) {
+      try {
+        const nowIso = new Date().toISOString()
+        const nextCursor = finalHasMore ? String(finalNextOffset) : "0"
+        const { error } = await supabase
+          .from("app_settings")
+          .upsert({ key: MEDIA_SYNC_CURSOR_KEY, value: nextCursor, updated_at: nowIso }, { onConflict: "key" })
+        if (error) throw error
+      } catch (error) {
+        warn("[employee-media-sync] не удалось сохранить курсор синхронизации:", errorMessage(error))
+      }
+    }
     log(
-      `[employee-media-sync] батч ${offset + 1}–${finalNextOffset} из ${total}: документов загружено=${summary.uploadedDocuments}, в архив=${summary.archivedDocuments}, медкарт загружено=${summary.uploadedMedicalCards}, обновлено=${summary.updatedMedicalCards}, уволенных в архив=${summary.archivedEmployees}, предупреждений=${summary.warnings.length}, ошибок=${summary.errors.length}, ${summary.durationMs}мс`,
+      `[employee-media-sync] батч ${offset + 1}–${finalNextOffset} из ${total}: документов загружено=${summary.uploadedDocuments}, в архив=${summary.archivedDocuments}, медкарт загружено=${summary.uploadedMedicalCards}, обновлено=${summary.updatedMedicalCards}, удалено=${summary.removedMedicalCards}, уволенных в архив=${summary.archivedEmployees}, предупреждений=${summary.warnings.length}, ошибок=${summary.errors.length}, ${summary.durationMs}мс`,
     )
     return summary
   } catch (error) {

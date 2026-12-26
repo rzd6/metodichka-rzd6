@@ -38,7 +38,17 @@ export async function POST(request: NextRequest) {
     if (files.length === 0) {
       return NextResponse.json({ error: "No valid files were received" }, { status: 400 })
     }
-    const result = await uploadReportFiles({ category, nickname, activityTitle: folderActivityTitle, files })
+    const replaceExisting = ["1", "true"].includes(String(formData.get("replaceExisting") ?? "").toLowerCase())
+    let keepNames: string[] = []
+    try {
+      const parsedNames = JSON.parse(String(formData.get("keepNames") ?? "[]"))
+      if (Array.isArray(parsedNames)) {
+        keepNames = parsedNames.map((name) => String(name ?? "")).filter(Boolean).slice(0, 200)
+      }
+    } catch {
+      keepNames = []
+    }
+    const result = await uploadReportFiles({ category, nickname, activityTitle: folderActivityTitle, files, replaceExisting, keepNames })
     return NextResponse.json(result)
   } catch (error) {
     console.error("[v0] Google Drive upload failed", error)

@@ -85,11 +85,11 @@ interface ExistingDriveFile {
   webViewLink?: string | null
 }
 
-async function listFolderFilesByHash(
+async function listFolderFiles(
   drive: ReturnType<typeof google.drive>,
   folderId: string,
-): Promise<Map<string, ExistingDriveFile>> {
-  const byHash = new Map<string, ExistingDriveFile>()
+): Promise<ExistingDriveFile[]> {
+  const files: ExistingDriveFile[] = []
   let pageToken: string | undefined
   do {
     const response = await drive.files.list({
@@ -100,12 +100,10 @@ async function listFolderFilesByHash(
       supportsAllDrives: true,
       includeItemsFromAllDrives: true,
     })
-    for (const file of response.data.files ?? []) {
-      if (file.md5Checksum && !byHash.has(file.md5Checksum)) byHash.set(file.md5Checksum, file)
-    }
+    files.push(...(response.data.files ?? []))
     pageToken = response.data.nextPageToken ?? undefined
   } while (pageToken)
-  return byHash
+  return files
 }
 
 export async function uploadReportFiles(input: {
@@ -113,6 +111,10 @@ export async function uploadReportFiles(input: {
   nickname: string
   activityTitle: string
   files: Array<{ name: string; type: string; buffer: Buffer }>
+  /** When true, files in the activity folder that are not part of this upload are moved to trash. */
+  replaceExisting?: boolean
+  /** File names belonging to the whole upload (all batches), kept during stale-file cleanup. */
+  keepNames?: string[]
 }) {
   const drive = getDrive()
   const categoryFolders = new Map<DriveCategory, { id?: string | null }>()
@@ -128,7 +130,11 @@ export async function uploadReportFiles(input: {
 
   // Screenshots are re-sent on retries and when finishing a partially uploaded activity,
   // so skip any file whose bytes already exist in this activity folder.
-  const existingByHash = await listFolderFilesByHash(drive, activityFolder.id)
+  const existingFiles = await listFolderFiles(drive, activityFolder.id)
+  const existingByHash = new Map<string, ExistingDriveFile>()
+  for (const file of existingFiles) {
+    if (file.md5Checksum && !existingByHash.has(file.md5Checksum)) existingByHash.set(file.md5Checksum, file)
+  }
   const uniqueFiles: Array<{ name: string; type: string; buffer: Buffer; hash: string }> = []
   const seenHashes = new Set<string>()
   for (const file of input.files) {
@@ -136,6 +142,27 @@ export async function uploadReportFiles(input: {
     if (seenHashes.has(hash)) continue
     seenHashes.add(hash)
     uniqueFiles.push({ ...file, hash })
+  }
+
+  // A new report entry should leave exactly its own screenshots in the folder,
+  // otherwise leftovers from previous uploads pile up next to the current ones.
+  let removedFiles = 0
+  if (input.replaceExisting) {
+    const keepNames = new Set((input.keepNames ?? []).map((name) => name.trim()).filter(Boolean))
+    for (const file of existingFiles) {
+      if (!file.id || !file.md5Checksum || seenHashes.has(file.md5Checksum)) continue
+      if (file.name && keepNames.has(file.name.trim())) continue
+      try {
+        await drive.files.update({
+          fileId: file.id,
+          requestBody: { trashed: true },
+          supportsAllDrives: true,
+        })
+        removedFiles += 1
+      } catch (error) {
+        console.error("[v0] Drive stale file cleanup failed", { file: file.name, error })
+      }
+    }
   }
 
   const uploaded = []
@@ -203,6 +230,7 @@ export async function uploadReportFiles(input: {
     files: uploaded,
     uploadedFiles,
     reusedFiles,
+    removedFiles,
   }
 }
 

@@ -1951,12 +1951,14 @@ export function ReportGenerationSection() {
     target: typeof currentUploadTarget,
     title: string,
     activity: string,
+    replaceExisting = false,
   ): Promise<{ folderUrls: string[]; fileCount: number }> => {
     setIsUploading(true)
     try {
       const category = target === "weekly" ? "weekly" : target === "pto" || target === "leader-pto" ? "pto" : target === "cdud" || target === "leader-cdud" ? "cdud" : target === "warning" ? "warning" : "leader"
       const optimizedFiles = await optimizeUploadFiles(files)
       const batches = splitFilesIntoBatches(optimizedFiles)
+      const allFileNames = optimizedFiles.map((file) => file.name)
       const folderUrls: string[] = []
       let processedCount = 0
       let uniqueFileCount = 0
@@ -1966,6 +1968,10 @@ export function ReportGenerationSection() {
         formData.append("nickname", currentUser?.nickname || nickname || "Без ника")
         formData.append("activityType", activity)
         formData.append("activityTitle", title)
+        if (replaceExisting) {
+          formData.append("replaceExisting", "1")
+          formData.append("keepNames", JSON.stringify(allFileNames))
+        }
         batch.forEach((file) => formData.append("file", file))
 
         const response = await fetch("/api/upload-to-drive", { method: "POST", body: formData })
@@ -2070,11 +2076,14 @@ export function ReportGenerationSection() {
 
     setUploadingFileIndexes(new Set(files.map((_, index) => index)))
     try {
-      const { folderUrls, fileCount } = await uploadToDrive(files, target, finalTitle, finalActivityType)
-      const uploadedAt = new Date()
       const existingWeeklyEntry = target === "weekly" && overrides?.appendToEntryId
         ? weeklyWorkEntries.find((entry) => entry.id === overrides.appendToEntryId) ?? null
         : null
+      // A fresh weekly entry replaces leftovers from previous uploads in the activity folder;
+      // appending evidence to an existing entry keeps the files already attached to it.
+      const replaceExisting = target === "weekly" && !existingWeeklyEntry
+      const { folderUrls, fileCount } = await uploadToDrive(files, target, finalTitle, finalActivityType, replaceExisting)
+      const uploadedAt = new Date()
       const newEntry: WorkEntry = existingWeeklyEntry
         ? {
             ...existingWeeklyEntry,

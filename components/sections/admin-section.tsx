@@ -177,12 +177,17 @@ export function AdminSection() {
     const handleMediaSyncFinished = () => {
       void loadEmployeeMediaLinks()
     }
+    const handleMediaSyncProgress = () => {
+      void loadEmployeeMediaLinks()
+    }
     window.addEventListener("userDataUpdated", handleUserDataUpdate)
     window.addEventListener("employeeMediaSyncFinished", handleMediaSyncFinished)
+    window.addEventListener("employeeMediaSyncProgress", handleMediaSyncProgress)
 
     return () => {
       window.removeEventListener("userDataUpdated", handleUserDataUpdate)
       window.removeEventListener("employeeMediaSyncFinished", handleMediaSyncFinished)
+      window.removeEventListener("employeeMediaSyncProgress", handleMediaSyncProgress)
     }
   }, [loadUsers, loadEmployeeMediaLinks])
 
